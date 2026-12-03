@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.6.1";
+  const VERSIONE_APP = "0.7.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -19,12 +19,14 @@
   const view = $("#view");
 
   let sb = null, store = null, utente = null, casa = null;
-  let prodotti = [], extra = [], prep = [], pasti = {}, prom = [];
+  let prodotti = [], extra = [], prep = [], pasti = {}, prom = [], scheletri = [], varianti = [];
+  let scheletroAperto = null;
   let lunediVisto = null;
   let vista = "settimana", filtroLuogo = "tutti", testoCerca = "";
 
   /* ---------- piccoli aiuti ---------- */
   function toast(msg) {
+    document.querySelectorAll(".toast").forEach(x => x.remove());
     const t = document.createElement("div");
     t.className = "toast"; t.textContent = msg;
     document.body.appendChild(t);
@@ -104,6 +106,7 @@
 
   /* ---------- navigazione ---------- */
   function vai(v) {
+    if (v !== "ricette" || vista === "ricette") scheletroAperto = null;
     vista = v;
     document.querySelectorAll("#tabs button").forEach(b => b.setAttribute("aria-current", b.dataset.view === v ? "page" : "false"));
     render();
@@ -111,10 +114,10 @@
   function render() {
     if (vista === "settimana") { $("#fab").hidden = true; return renderSettimana(); }
     const fab = $("#fab");
-    fab.hidden = !(vista === "dispensa" || vista === "preparazioni" || vista === "promemoria");
+    fab.hidden = !(vista === "dispensa" || vista === "promemoria" || (vista === "ricette" && !scheletroAperto));
     if (vista === "dispensa") renderDispensa();
     else if (vista === "spesa") renderSpesa();
-    else if (vista === "preparazioni") renderPreparazioni();
+    else if (vista === "ricette") renderRicette();
     else if (vista === "promemoria") renderPromemoria();
   }
   function renderInArrivo(titolo, testo) {
@@ -174,7 +177,7 @@
     $("#sDopo").onclick = () => { lunediVisto = piuGiorni(lunediVisto, 7); renderSettimana(); };
     const so = $("#sOggi"); if (so) so.onclick = () => { lunediVisto = null; renderSettimana(); };
     $("#rSpesa").onclick = () => vai("spesa");
-    $("#rPrep").onclick = () => vai("preparazioni");
+    $("#rPrep").onclick = () => { filtroLuogo = "casa"; vai("dispensa"); };
     view.querySelectorAll(".cella").forEach(c => c.onclick = () => formPasto(c.dataset.giorno, c.dataset.pasto));
   }
 
@@ -224,15 +227,16 @@
     view.innerHTML = `
       <div class="chips" id="chips">
         <button class="chip" data-v="tutti">Tutti<span class="n">${tuttiGliElementi().length}</span></button>
+        <button class="chip casa" data-v="casa">Fatti in casa<span class="n">${prep.length}</span></button>
         ${LUOGHI.map(l => `<button class="chip" data-v="${l.id}">${esc(l.nome)}<span class="n">${conta(l.id)}</span></button>`).join("")}
       </div>
-      <input class="cerca" id="cerca" type="search" placeholder="Cerca un prodotto…" value="${esc(testoCerca)}" autocomplete="off">
+      ${filtroLuogo === "casa" ? "" : `<input class="cerca" id="cerca" type="search" placeholder="Cerca un prodotto…" value="${esc(testoCerca)}" autocomplete="off">`}
       <div id="elenco"></div>`;
     view.querySelectorAll("#chips .chip").forEach(c => {
       c.setAttribute("aria-pressed", String(c.dataset.v === filtroLuogo));
       c.onclick = () => { filtroLuogo = c.dataset.v; renderDispensa(); };
     });
-    $("#cerca").oninput = e => { testoCerca = e.target.value; renderElenco(); };
+    const ce = $("#cerca"); if (ce) ce.oninput = e => { testoCerca = e.target.value; renderElenco(); };
     renderElenco();
   }
 
@@ -250,6 +254,7 @@
   function renderElenco() {
     const el = $("#elenco");
     if (!el) return;
+    if (filtroLuogo === "casa") return renderPreparazioni(el);
     const q = testoCerca.trim().toLowerCase();
     const tutti = tuttiGliElementi();
     let lista = tutti.filter(p => (filtroLuogo === "tutti" || p.luogo === filtroLuogo) && (!q || (p.nome || "").toLowerCase().includes(q)));
@@ -411,7 +416,7 @@
   }
   const oggiISO = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 
-  function renderPreparazioni() {
+  function renderPreparazioni(view) {
     const mancanti = MODELLI_PREP.filter(m => !prep.some(x => (x.nome || "").toLowerCase() === m.nome.toLowerCase()));
     const lista = prep.slice().sort((a, b) => (prepBassa(b) - prepBassa(a)) || (a.nome || "").localeCompare(b.nome || "", "it"));
     view.innerHTML = `
@@ -503,6 +508,218 @@
           try { await store.collection("preparazioni").doc(x.id).delete(); chiudi(); } catch (e) { errore(e); }
         };
       }
+    });
+  }
+
+  /* ---------- RICETTE: scheletri e varianti ---------- */
+  const S_ = (nome, tipo, quantita = "", sugg = "", obblig = true) => ({ nome, tipo, quantita, sugg, obblig });
+  const SCHELETRI_BASE = [
+    { nome: "Pasta", et: "🍱🧊", prom: "scongela sugo/pesto la sera prima", slot: [S_("Carboidrato", "pesato", "~80 g", "formato di pasta"), S_("Base sugo", "occhio", "", "pomodoro, bianca, crema di verdure, pesto, olio"), S_("Proteina", "pesato", "", "tonno, ceci, salsiccia, seitan, ricotta", false), S_("Verdura", "occhio", "", "", false), S_("Grasso", "pesato", "~10 g", "olio EVO, burro"), S_("Extra", "occhio", "", "grana, pangrattato tostato, frutta secca", false)] },
+    { nome: "Lasagne", et: "🍱🧊", prom: "scongela ragù la sera prima", slot: [S_("Carboidrato", "pesato", "~70 g", "sfoglia"), S_("Ripieno", "occhio", "", "ragù, verdure, pesto, funghi"), S_("Proteina", "pesato", "", "macinato, seitan, ricotta, mozzarella"), S_("Legante", "occhio", "", "besciamella, ricotta, crema di verdure"), S_("Verdura", "occhio", "", "", false), S_("Extra", "occhio", "", "grana", false)] },
+    { nome: "Risotto", et: "🍱", prom: "scongela il brodo", slot: [S_("Carboidrato", "pesato", "~80 g", "riso, orzo, farro"), S_("Base", "occhio", "", "brodo vegetale, di carne, di funghi"), S_("Protagonista", "occhio", "", "zucca, funghi, radicchio, asparagi, zafferano"), S_("Proteina", "pesato", "", "salsiccia, gamberi, formaggio", false), S_("Grasso e mantecatura", "pesato", "~10 g + ~10 g", "burro/olio + grana")] },
+    { nome: "Riso con altro", et: "🍱", prom: "marina la proteina la sera prima", slot: [S_("Carboidrato", "pesato", "~80 g crudi", "basmati, integrale, venere, cereali cotti"), S_("Proteina", "pesato", "", "pollo, tofu, uova, seitan, legumi, pesce"), S_("Verdura", "occhio"), S_("Salsa", "occhio", "", "soia, yogurt, curry, teriyaki"), S_("Grasso", "pesato", "", "olio, semi, avocado", false)] },
+    { nome: "Purè con altro", et: "🍱🧊", prom: "", slot: [S_("Carboidrato", "pesato", "~250 g patate", "patate, patate dolci, zucca, cavolfiore"), S_("Legante", "occhio", "", "latte, bevanda vegetale, yogurt"), S_("Grasso", "pesato", "~10 g", "burro, olio"), S_("Accompagnamento proteico", "pesato", "", "polpette, brasato, salsiccia, uova, seitan"), S_("Verdura", "occhio", "", "", false)] },
+    { nome: "Torta salata", et: "🍱🧊", prom: "scongela spinaci o verdure cotte", slot: [S_("Base", "pesato", "~1/6 di rotolo", "sfoglia, brisée, pasta matta"), S_("Verdura", "occhio", "", "spinaci, zucchine, porri, zucca, funghi"), S_("Legante", "pesato", "", "uova, albumi, ricotta, yogurt greco"), S_("Proteina extra", "pesato", "", "prosciutto, salmone, feta, tofu", false), S_("Formaggio", "pesato", "", "grana, scamorza", false)] },
+    { nome: "Gnocchi", et: "🧊", prom: "scongela gnocchi o sugo", slot: [S_("Carboidrato", "pesato", "~200 g freschi", "di patate, di zucca, alla romana"), S_("Condimento", "occhio", "", "pomodoro, burro e salvia, pesto, gorgonzola"), S_("Proteina", "pesato", "", "salsiccia, speck, ricotta", false), S_("Grasso", "pesato", "~10 g"), S_("Extra", "occhio", "", "grana", false)] },
+    { nome: "Brasato / stufato", et: "🍱🧊", prom: "scongela 2 sere prima, marina la sera prima", slot: [S_("Proteina", "pesato", "~130 g crudi", "manzo, maiale, pollo, seitan"), S_("Liquido", "occhio", "", "vino, birra, brodo, passata"), S_("Soffritto", "occhio", "", "cipolla, carota, sedano"), S_("Verdura extra", "occhio", "", "patate, funghi, piselli", false), S_("Grasso", "pesato", "~10 g"), S_("Accompagnamento", "pesato", "", "polenta, purè, pane, riso")] },
+    { nome: "Carne pulled", et: "🍱🧊", prom: "scongela 2 sere prima, marina la sera prima", slot: [S_("Proteina", "pesato", "~130 g crudi", "pollo, maiale, manzo, jackfruit"), S_("Spezie / marinata", "occhio", "", "BBQ, messicana, agrodolce"), S_("Liquido", "occhio", "", "brodo, birra, salsa"), S_("Servizio", "pesato", "", "panino, tortilla, riso, patate"), S_("Verdura", "occhio", "", "coleslaw, cipolla in agrodolce", false)] },
+    { nome: "Tavë kosi", et: "🍱", prom: "scongela la carne la sera prima", slot: [S_("Proteina", "pesato", "~130 g", "agnello, pollo"), S_("Carboidrato", "pesato", "~50 g", "riso, bulgur"), S_("Salsa", "occhio", "", "yogurt + uova + un po' di farina"), S_("Grasso", "pesato", "~10 g", "burro, olio"), S_("Aromi", "occhio", "", "aglio, origano, pepe", false)] },
+    { nome: "Hamburger con patate e verdure", et: "🧊", prom: "scongela la sera prima", slot: [S_("Proteina", "pesato", "~120 g", "manzo, pollo, legumi, seitan"), S_("Carboidrato", "pesato", "~250 g patate o 1 panino", "patate al forno, panino"), S_("Verdura", "occhio", "", "al forno, grigliata, insalata"), S_("Grasso", "pesato", "~10 g"), S_("Extra", "occhio", "", "formaggio, salse", false)] },
+    { nome: "Minestra / vellutata", et: "🧊", prom: "ammollo legumi la sera prima", slot: [S_("Base", "occhio", "", "brodo o acqua + verdure"), S_("Carboidrato", "pesato", "~50 g", "pastina, orzo, farro, crostini, patate", false), S_("Proteina", "pesato", "", "legumi, uova, grana, pollo", false), S_("Grasso", "pesato", "~10 g", "olio a crudo")] },
+    { nome: "Uova alla turca", et: "", prom: "", slot: [S_("Proteina", "pesato", "2 uova", "uova in camicia"), S_("Base", "occhio", "", "yogurt greco all'aglio"), S_("Grasso", "pesato", "~10 g", "burro con paprika/peperoncino"), S_("Carboidrato", "pesato", "~60 g", "pane"), S_("Verdura", "occhio", "", "spinaci, insalata", false)] },
+    { nome: "Cous cous", et: "🍱", prom: "", slot: [S_("Carboidrato", "pesato", "~70 g", "cous cous, bulgur, quinoa"), S_("Proteina", "pesato", "", "ceci, pollo, feta, tonno, tofu"), S_("Verdura", "occhio"), S_("Grasso e condimento", "pesato", "~10 g", "olio, limone, erbe"), S_("Extra", "occhio", "", "frutta secca, uvetta, spezie", false)] },
+    { nome: "Legumi con condimenti", et: "🍱🧊", prom: "ammollo la sera prima (se secchi)", slot: [S_("Legumi", "pesato", "~200 g cotti", "ceci, lenticchie, fagioli, piselli"), S_("Modo", "occhio", "", "insalatona, in umido, curry, hummus, polpette"), S_("Carboidrato extra", "pesato", "", "pane, riso, crostini", false), S_("Verdura", "occhio", "", "", false), S_("Grasso", "pesato", "~10 g", "olio, tahina")] },
+    { nome: "Libero", et: "", prom: "", slot: [S_("Ingrediente", "pesato", "", "", false), S_("Ingrediente", "occhio", "", "", false)] }
+  ];
+  const COLORI_SCH = ["#ffd3ea", "#d6f56a", "#d8ecff", "#ffe2c4", "#e6defe", "#d7f5ea"];
+  const nuovoSlotId = () => Math.random().toString(36).slice(2, 8);
+
+  async function caricaScheletriBase() {
+    try {
+      let i = 0;
+      for (const b of SCHELETRI_BASE) {
+        await store.collection("scheletri").add({ nome: b.nome, ordine: i++, etichette: b.et, promemoria: b.prom, slot: b.slot.map(x => Object.assign({ id: nuovoSlotId() }, x)) });
+      }
+      toast("Scheletri caricati: ora puoi modificarli");
+    } catch (e) { errore(e); }
+  }
+
+  function stelle(n) { n = Number(n) || 0; return n ? "★".repeat(n) + "☆".repeat(5 - n) : ""; }
+
+  function renderRicette() {
+    if (scheletroAperto) { const sc = scheletri.find(x => x.id === scheletroAperto); if (sc) return renderScheletro(sc); scheletroAperto = null; }
+    const lista = scheletri.slice().sort((a, b) => (a.ordine ?? 99) - (b.ordine ?? 99) || (a.nome || "").localeCompare(b.nome || "", "it"));
+    if (!lista.length) {
+      view.innerHTML = `<div class="vuoto"><b>Nessuno scheletro</b>Gli scheletri sono le tue preparazioni base (pasta, torta salata…) con gli ingredienti da riempire.<br><br>
+        <button class="btn primario" id="caricaBase">Carica i miei 16 scheletri di partenza</button><br><br><span class="small">Oppure premi + per crearne uno da zero.</span></div>`;
+      $("#caricaBase").onclick = caricaScheletriBase;
+      return;
+    }
+    view.innerHTML = `<input class="cerca" id="cercaRic" type="search" placeholder="Cerca una ricetta o un ingrediente…" autocomplete="off">
+      <div id="esitoRic"></div>
+      <div class="griglia" id="grigliaSch">${lista.map((sc, i) => {
+        const n = varianti.filter(v => v.scheletroId === sc.id).length;
+        return `<button class="sch-card" data-sch="${sc.id}" style="background:${COLORI_SCH[i % COLORI_SCH.length]}">
+          <span class="sch-nome">${esc(sc.nome)}</span>
+          <span class="sch-info">${n ? `${n} ${n === 1 ? "variante" : "varianti"}` : "nessuna variante"}${sc.etichette ? ` · ${esc(sc.etichette)}` : ""}</span></button>`;
+      }).join("")}</div>`;
+    view.querySelectorAll("[data-sch]").forEach(b => b.onclick = () => { scheletroAperto = b.dataset.sch; render(); window.scrollTo(0, 0); });
+    $("#cercaRic").oninput = e => {
+      const q = e.target.value.trim().toLowerCase();
+      $("#grigliaSch").hidden = !!q;
+      if (!q) { $("#esitoRic").innerHTML = ""; return; }
+      const trov = varianti.filter(v => (v.nome || "").toLowerCase().includes(q) || Object.values(v.ingr || {}).some(x => (x.testo || "").toLowerCase().includes(q)));
+      $("#esitoRic").innerHTML = trov.length ? `<div class="lista">${trov.map(rigaVariante).join("")}</div>` : `<div class="vuoto">Nessuna variante trovata.</div>`;
+      $("#esitoRic").querySelectorAll("[data-var]").forEach(b => b.onclick = () => vediVariante(varianti.find(v => v.id === b.dataset.var)));
+    };
+  }
+
+  function rigaVariante(v) {
+    const sc = scheletri.find(x => x.id === v.scheletroId);
+    return `<div class="riga"><div class="info"><button class="apri" data-var="${v.id}"><div class="nome">${esc(v.nome)}</div>
+      <div class="sotto">${v.voto ? `<span class="voto">${stelle(v.voto)}</span>` : ""}${sc ? `<span>${esc(sc.nome)}</span>` : ""}</div></button></div></div>`;
+  }
+
+  function renderScheletro(sc) {
+    const vs = varianti.filter(v => v.scheletroId === sc.id).sort((a, b) => (b.voto || 0) - (a.voto || 0) || (a.nome || "").localeCompare(b.nome || "", "it"));
+    view.innerHTML = `
+      <div class="sett-nav" style="justify-content:flex-start;gap:12px"><button id="indietro" aria-label="Indietro">‹</button><b>${esc(sc.nome)}</b></div>
+      <div class="lista scheletro">
+        ${(sc.slot || []).map(x => `<div class="riga"><div class="info"><div class="nome">${esc(x.nome)}${x.obblig ? "" : ` <span class="muted small">(facoltativo)</span>`}</div>
+          <div class="sotto"><span class="tag ${x.tipo === "pesato" ? "" : "casa"}">${x.tipo === "pesato" ? "pesato" : "a occhio"}</span>${x.quantita ? `<span>${esc(x.quantita)}</span>` : ""}${x.sugg ? `<span>${esc(x.sugg)}</span>` : ""}</div></div></div>`).join("")}
+      </div>
+      ${sc.promemoria ? `<p class="muted small" style="margin:8px 6px 0">⏰ ${esc(sc.promemoria)}</p>` : ""}
+      <div class="azioni"><button class="btn" id="modSch">Modifica scheletro</button><button class="btn primario" id="nuovaVar">+ Nuova variante</button></div>
+      <h2 class="gruppo">Le tue varianti</h2>
+      ${vs.length ? `<div class="lista">${vs.map(rigaVariante).join("")}</div>` : `<div class="vuoto">Ancora nessuna variante. Crea la prima riempiendo gli slot.</div>`}`;
+    $("#indietro").onclick = () => { scheletroAperto = null; render(); };
+    $("#modSch").onclick = () => formScheletro(sc);
+    $("#nuovaVar").onclick = () => formVariante(null, sc);
+    view.querySelectorAll("[data-var]").forEach(b => b.onclick = () => vediVariante(varianti.find(v => v.id === b.dataset.var)));
+  }
+
+  function vediVariante(v) {
+    if (!v) return;
+    const sc = scheletri.find(x => x.id === v.scheletroId) || { slot: [] };
+    const righe = (sc.slot || []).map(x => ({ x, val: (v.ingr || {})[x.id] })).filter(r => r.val && (r.val.testo || r.val.g));
+    const passi = (v.passaggi || "").split("\n").map(t => t.trim()).filter(Boolean);
+    apriScheda(`
+      <h3>${esc(v.nome)}</h3>
+      ${v.voto ? `<p class="voto" style="margin:-6px 0 10px;font-size:1.2rem">${stelle(v.voto)}</p>` : ""}
+      <div class="lista" style="box-shadow:none;background:#f8f5ff">${righe.map(r => `<div class="riga"><div class="info"><div class="sotto" style="font-size:.78rem">${esc(r.x.nome)}</div>
+        <div class="nome" style="white-space:normal">${esc(r.val.testo || "")}${r.val.g ? ` <span class="tag">${esc(r.val.g)} g</span>` : ""}</div></div></div>`).join("") || `<div class="riga muted">Nessun ingrediente segnato</div>`}</div>
+      ${passi.length ? `<h2 class="gruppo">Procedimento</h2><ol class="passi">${passi.map(t => `<li>${esc(t)}</li>`).join("")}</ol>` : ""}
+      ${v.note ? `<h2 class="gruppo">Note</h2><p style="white-space:pre-wrap;margin:0">${esc(v.note)}</p>` : ""}
+      <div class="azioni"><button class="btn" id="vDup">Duplica</button><button class="btn primario" id="vMod">Modifica</button></div>`, (s, chiudi) => {
+      $("#vMod", s).onclick = () => { chiudi(); formVariante(v, sc); };
+      $("#vDup", s).onclick = () => { chiudi(); formVariante(Object.assign({}, v, { id: null, nome: v.nome + " (copia)", voto: 0 }), sc, true); };
+    });
+  }
+
+  function formVariante(v, sc, copia = false) {
+    const nuovo = !v || copia;
+    const d = Object.assign({ nome: "", ingr: {}, passaggi: "", note: "", voto: 0 }, v || {});
+    let voto = Number(d.voto) || 0;
+    apriScheda(`
+      <h3>${nuovo ? "Nuova variante" : "Modifica variante"}</h3>
+      <p class="muted small" style="margin:-6px 0 10px">${esc(sc.nome)}</p>
+      <label class="campo"><span>Nome</span><input id="vNome" value="${esc(d.nome)}" placeholder="es. Pasta zucca e ceci" autocomplete="off"></label>
+      ${(sc.slot || []).map(x => { const val = d.ingr[x.id] || {}; return `
+        <div class="campo slot-campo"><span>${esc(x.nome)}${x.obblig ? "" : " (facoltativo)"}${x.quantita ? ` · ${esc(x.quantita)}` : ""}</span>
+          <div class="${x.tipo === "pesato" ? "due" : ""}" style="${x.tipo === "pesato" ? "grid-template-columns:1fr 92px" : ""}">
+            <input data-slot="${x.id}" value="${esc(val.testo || "")}" placeholder="${esc(x.sugg || "")}" autocomplete="off">
+            ${x.tipo === "pesato" ? `<input data-slotg="${x.id}" type="number" inputmode="decimal" min="0" value="${esc(val.g || "")}" placeholder="g">` : ""}
+          </div></div>`; }).join("")}
+      <label class="campo"><span>Procedimento (un passaggio per riga)</span><textarea id="vPassi" rows="4" placeholder="Soffriggi la cipolla&#10;Aggiungi la zucca…">${esc(d.passaggi)}</textarea></label>
+      <label class="campo"><span>Note (cosa cambiare la prossima volta)</span><textarea id="vNote" rows="2">${esc(d.note)}</textarea></label>
+      <div class="campo"><span>Voto</span><div class="stelle" id="vVoto">${[1, 2, 3, 4, 5].map(i => `<button type="button" data-v="${i}">★</button>`).join("")}</div></div>
+      <div class="azioni">
+        ${nuovo ? `<button class="btn" id="vAnnulla">Annulla</button>` : `<button class="btn pericolo" id="vElimina">Elimina</button>`}
+        <button class="btn primario" id="vSalva">Salva</button>
+      </div>`, (s, chiudi) => {
+      const disegnaStelle = () => s.querySelectorAll("#vVoto button").forEach(b => b.classList.toggle("on", Number(b.dataset.v) <= voto));
+      s.querySelectorAll("#vVoto button").forEach(b => b.onclick = () => { voto = voto === Number(b.dataset.v) ? 0 : Number(b.dataset.v); disegnaStelle(); });
+      disegnaStelle();
+      if (nuovo && !copia) setTimeout(() => $("#vNome", s).focus(), 60);
+      $("#vSalva", s).onclick = async () => {
+        const nome = $("#vNome", s).value.trim();
+        if (!nome) { $("#vNome", s).focus(); toast("Dai un nome alla variante"); return; }
+        const ingr = {};
+        s.querySelectorAll("[data-slot]").forEach(i => {
+          const g = s.querySelector(`[data-slotg="${i.dataset.slot}"]`);
+          const testo = i.value.trim(), gr = g ? g.value.trim() : "";
+          if (testo || gr) ingr[i.dataset.slot] = { testo, g: gr ? Number(gr.replace(",", ".")) : null };
+        });
+        const dati = { scheletroId: sc.id, nome, ingr, passaggi: $("#vPassi", s).value.trim(), note: $("#vNote", s).value.trim(), voto, aggiornato: new Date().toISOString() };
+        try {
+          if (nuovo) await store.collection("varianti").add(Object.assign({ creato: dati.aggiornato }, dati));
+          else await store.collection("varianti").doc(v.id).set(Object.assign({}, stripId(v), dati));
+          chiudi(); toast("Variante salvata");
+        } catch (e) { errore(e); }
+      };
+      if (nuovo) $("#vAnnulla", s).onclick = chiudi;
+      else $("#vElimina", s).onclick = async () => { if (!confirm(`Eliminare "${v.nome}"?`)) return; try { await store.collection("varianti").doc(v.id).delete(); chiudi(); } catch (e) { errore(e); } };
+    });
+  }
+
+  function formScheletro(sc) {
+    const nuovo = !sc;
+    const d = Object.assign({ nome: "", etichette: "", promemoria: "", slot: [{ id: nuovoSlotId(), nome: "Carboidrato", tipo: "pesato", quantita: "", sugg: "", obblig: true }] }, sc ? JSON.parse(JSON.stringify(sc)) : {});
+    let slot = d.slot || [];
+    const rigaSlot = (x, i) => `<div class="slot-ed" data-i="${i}">
+        <div class="due" style="grid-template-columns:1fr auto auto;align-items:center">
+          <input class="sNome" value="${esc(x.nome)}" placeholder="Nome slot (es. Proteina)">
+          <button type="button" class="btn piccolo sTipo">${x.tipo === "pesato" ? "pesato" : "a occhio"}</button>
+          <button type="button" class="btn piccolo pericolo sVia" aria-label="Togli">✕</button>
+        </div>
+        <div class="due" style="margin-top:6px">
+          <input class="sQta" value="${esc(x.quantita || "")}" placeholder="Quantità (es. ~80 g)">
+          <input class="sSugg" value="${esc(x.sugg || "")}" placeholder="Idee (es. ceci, tonno)">
+        </div>
+        <label class="spunta" style="margin:6px 0 0"><input type="checkbox" class="sObb" ${x.obblig ? "checked" : ""}> Obbligatorio</label>
+      </div>`;
+    apriScheda(`
+      <h3>${nuovo ? "Nuovo scheletro" : "Modifica scheletro"}</h3>
+      <label class="campo"><span>Nome</span><input id="kNome" value="${esc(d.nome)}" placeholder="es. Frittata" autocomplete="off"></label>
+      <div class="campo"><span>Slot (gli ingredienti da riempire)</span><div id="kSlot"></div>
+        <button type="button" class="btn" id="kAgg" style="width:100%;margin-top:8px">+ Aggiungi slot</button></div>
+      <label class="campo"><span>Etichette (facoltative: 🍱 pranzo, 🧊 si congela)</span><input id="kEt" value="${esc(d.etichette || "")}" placeholder="🍱🧊"></label>
+      <label class="campo"><span>Promemoria tipici (facoltativo)</span><input id="kProm" value="${esc(d.promemoria || "")}" placeholder="es. scongela la sera prima"></label>
+      <div class="azioni">
+        ${nuovo ? `<button class="btn" id="kAnnulla">Annulla</button>` : `<button class="btn pericolo" id="kElimina">Elimina</button>`}
+        <button class="btn primario" id="kSalva">Salva</button>
+      </div>`, (s, chiudi) => {
+      const leggiSlot = () => { s.querySelectorAll(".slot-ed").forEach(el => { const x = slot[Number(el.dataset.i)]; x.nome = $(".sNome", el).value.trim(); x.quantita = $(".sQta", el).value.trim(); x.sugg = $(".sSugg", el).value.trim(); x.obblig = $(".sObb", el).checked; }); };
+      const disegna = () => {
+        $("#kSlot", s).innerHTML = slot.map(rigaSlot).join("");
+        s.querySelectorAll(".slot-ed").forEach(el => {
+          const i = Number(el.dataset.i);
+          $(".sTipo", el).onclick = () => { leggiSlot(); slot[i].tipo = slot[i].tipo === "pesato" ? "occhio" : "pesato"; disegna(); };
+          $(".sVia", el).onclick = () => { leggiSlot(); slot.splice(i, 1); disegna(); };
+        });
+      };
+      disegna();
+      $("#kAgg", s).onclick = () => { leggiSlot(); slot.push({ id: nuovoSlotId(), nome: "", tipo: "occhio", quantita: "", sugg: "", obblig: false }); disegna(); const ult = s.querySelectorAll(".sNome"); ult[ult.length - 1].focus(); };
+      $("#kSalva", s).onclick = async () => {
+        leggiSlot();
+        const nome = $("#kNome", s).value.trim();
+        if (!nome) { $("#kNome", s).focus(); toast("Dai un nome allo scheletro"); return; }
+        const dati = { nome, slot: slot.filter(x => x.nome), etichette: $("#kEt", s).value.trim(), promemoria: $("#kProm", s).value.trim(), ordine: d.ordine ?? 50 };
+        try {
+          if (nuovo) await store.collection("scheletri").add(dati); else await store.collection("scheletri").doc(sc.id).set(dati);
+          chiudi();
+        } catch (e) { errore(e); }
+      };
+      if (nuovo) $("#kAnnulla", s).onclick = chiudi;
+      else $("#kElimina", s).onclick = async () => {
+        const n = varianti.filter(v => v.scheletroId === sc.id).length;
+        if (!confirm(n ? `Eliminare "${sc.nome}" e le sue ${n} varianti?` : `Eliminare "${sc.nome}"?`)) return;
+        try {
+          for (const v of varianti.filter(v => v.scheletroId === sc.id)) await store.collection("varianti").doc(v.id).delete();
+          await store.collection("scheletri").doc(sc.id).delete();
+          scheletroAperto = null; chiudi();
+        } catch (e) { errore(e); }
+      };
     });
   }
 
@@ -728,7 +945,7 @@
   async function esporta() {
     try {
       const out = { app: "app-pasti", versione: VERSIONE_APP, esportato: new Date().toISOString(), dati: {} };
-      for (const c of ["pasti", "prodotti", "spesa_extra", "preparazioni", "promemoria"]) {
+      for (const c of ["pasti", "prodotti", "spesa_extra", "preparazioni", "promemoria", "scheletri", "varianti"]) {
         const r = await store.collection(c).get();
         out.dati[c] = r.docs.map(d => Object.assign({ id: d.id }, d.data()));
       }
@@ -837,6 +1054,8 @@
     store = window.APStore.creaStore(sb, casa);
     $("#tabs").hidden = false; $("#btnImpostazioni").hidden = false;
     store.collection("prodotti").onSnapshot(r => { prodotti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
+    store.collection("scheletri").onSnapshot(r => { scheletri = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
+    store.collection("varianti").onSnapshot(r => { varianti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("promemoria").onSnapshot(r => { prom = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("pasti").onSnapshot(r => { pasti = {}; r.docs.forEach(d => pasti[d.id] = d.data()); aggiornaVista(); }, errore);
     store.collection("preparazioni").onSnapshot(r => { prep = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
@@ -859,7 +1078,7 @@
   function renderChipsConteggi() {
     document.querySelectorAll("#chips .chip").forEach(c => {
       const tutti = tuttiGliElementi();
-      const n = c.dataset.v === "tutti" ? tutti.length : tutti.filter(p => p.luogo === c.dataset.v).length;
+      const n = c.dataset.v === "tutti" ? tutti.length : c.dataset.v === "casa" ? prep.length : tutti.filter(p => p.luogo === c.dataset.v).length;
       const sp = c.querySelector(".n"); if (sp) sp.textContent = n;
     });
   }
@@ -887,7 +1106,7 @@
     sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
     sb.auth.onAuthStateChange(ev => { if (ev === "PASSWORD_RECOVERY") chiediNuovaPassword(); });
     document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => vai(b.dataset.view));
-    $("#fab").onclick = () => vista === "preparazioni" ? formPrep(null) : vista === "promemoria" ? formPromemoria(null) : formProdotto(null);
+    $("#fab").onclick = () => vista === "promemoria" ? formPromemoria(null) : vista === "ricette" ? formScheletro(null) : filtroLuogo === "casa" ? formPrep(null) : formProdotto(null);
     $("#btnImpostazioni").onclick = impostazioni;
     avvia().catch(errore);
   }

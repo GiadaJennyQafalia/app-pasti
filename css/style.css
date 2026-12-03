@@ -229,3 +229,20 @@ h2.gruppo { font-size: 1.15rem; color: var(--ink); letter-spacing: .02em; margin
 .avviso .btn { grid-row: 1 / span 2; grid-column: 2; background: var(--lime); color: var(--scuro); }
 
 .icon-btn.cal { background: #f4f0ff; font-size: 1.1rem; flex: none; }
+
+/* Ricette */
+.chip.casa { background: #e6defe; color: var(--acc); }
+.chip.casa[aria-pressed="true"] { background: var(--acc); color: #fff; }
+.griglia { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sch-card { border: 0; border-radius: 24px; padding: 16px 14px; min-height: 104px; text-align: left; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; color: var(--scuro); }
+.sch-card:active { transform: scale(.97); }
+.sch-nome { font-family: "Anton"; font-size: 1.25rem; text-transform: uppercase; line-height: 1.05; letter-spacing: .01em; }
+.sch-info { font-size: .8rem; opacity: .75; font-weight: 600; }
+.voto { color: #f2a900; letter-spacing: 1px; }
+.stelle { display: flex; gap: 6px; }
+.stelle button { border: 0; background: #f4f0ff; width: 44px; height: 44px; border-radius: 50%; font-size: 1.4rem; color: #cfc6ee; }
+.stelle button.on { color: #f2a900; background: #fff4cc; }
+.slot-ed { background: #f8f5ff; border-radius: 18px; padding: 10px; margin-bottom: 8px; }
+.slot-ed input:not([type=checkbox]) { width: 100%; border: 0; background: #fff; border-radius: 12px; padding: 9px 10px; }
+.passi { margin: 0; padding-left: 22px; } .passi li { margin-bottom: 6px; }
+.lista.scheletro .riga .sotto { white-space: normal; }
