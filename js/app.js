@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.7.0";
+  const VERSIONE_APP = "0.8.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -21,6 +21,7 @@
   let sb = null, store = null, utente = null, casa = null;
   let prodotti = [], extra = [], prep = [], pasti = {}, prom = [], scheletri = [], varianti = [];
   let scheletroAperto = null;
+  let config = {};
   let lunediVisto = null;
   let vista = "settimana", filtroLuogo = "tutti", testoCerca = "";
 
@@ -136,6 +137,8 @@
     if (pasto === "cena" && d.getDay() === 6) return "Pizza";
     if (pasto === "pranzo") {
       const ieri = isoData(piuGiorni(d, -1));
+      const ricIeri = (pasti[ieri] || {}).cena_ric;
+      if (ricIeri && (!((ricIeri.extraG || 0) + (ricIeri.extraF || 0)) || ricIeri.dest !== "domani")) return "";
       const c = (pasti[ieri] || {}).cena || (new Date(ieri + "T12:00:00").getDay() === 6 ? "Pizza" : "");
       if (c) return "avanzo: " + c;
     }
@@ -152,7 +155,8 @@
       const v = (pasti[iso] || {})[pasto] || "";
       const nota = (pasti[iso] || {})["nota_" + pasto] || "";
       const ip = ipotesi(iso, pasto);
-      const testo = v ? esc(v) : ip ? `<span class="ipotesi">${esc(ip)}</span>` : `<span class="vuota">+</span>`;
+      const ric = (pasti[iso] || {})[pasto + "_ric"];
+      const testo = v ? esc(v) + (ric ? `<span class="nota">🍽 G${ric.pG} F${ric.pF}${ric.extraG || ric.extraF ? ` · +${(ric.extraG || 0) + (ric.extraF || 0)} avanzi` : ""}</span>` : "") : ip ? `<span class="ipotesi">${esc(ip)}</span>` : `<span class="vuota">+</span>`;
       return `<div class="cella${iso === oggi ? " oggi" : ""}" data-giorno="${iso}" data-pasto="${pasto}">${testo}${nota ? `<span class="nota">${esc(nota)}</span>` : ""}</div>`;
     };
     const nComprare = prodotti.filter(inSpesa).length + extra.filter(x => !x.fatto).length;
@@ -181,14 +185,17 @@
     view.querySelectorAll(".cella").forEach(c => c.onclick = () => formPasto(c.dataset.giorno, c.dataset.pasto));
   }
 
-  function formPasto(iso, pasto) {
+  function formPasto(iso, pasto, forzaTesto = false) {
+    const ricAtt = (pasti[iso] || {})[pasto + "_ric"];
+    if (ricAtt && !forzaTesto) { const v = varianti.find(x => x.id === ricAtt.varId); if (v) return formRicettaPasto(iso, pasto, v, ricAtt); }
     const d = new Date(iso + "T12:00:00");
     const titolo = `${pasto === "pranzo" ? "Pranzo" : "Cena"} · ${d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" })}`;
     const att = pasti[iso] || {};
     const ip = ipotesi(iso, pasto);
     apriScheda(`
       <h3 style="text-transform:none">${esc(titolo)}</h3>
-      <label class="campo"><span>Piatto</span><input id="mPiatto" value="${esc(att[pasto] || "")}" placeholder="${esc(ip || "es. Pasta zucca e ceci")}" autocomplete="off"></label>
+      ${varianti.length ? `<button class="btn primario" id="mRicetta" style="width:100%;margin-bottom:12px">🍽 Scegli una ricetta (con porzioni)</button>` : ""}
+      <label class="campo"><span>Oppure scrivi il piatto</span><input id="mPiatto" value="${esc(att[pasto] || "")}" placeholder="${esc(ip || "es. Pasta zucca e ceci")}" autocomplete="off"></label>
       <label class="campo"><span>Nota (facoltativa)</span><input id="mNota" value="${esc(att["nota_" + pasto] || "")}" placeholder="es. porzione extra per domani" autocomplete="off"></label>
       ${ip ? `<p class="muted small" style="margin:-4px 0 8px">Se lo lasci vuoto vale: ${esc(ip)}</p>` : ""}
       <div class="campo"><span>Promemoria per questo piatto (alle 20:00)</span>
@@ -197,10 +204,10 @@
         <button class="btn" id="mSvuota">Svuota</button>
         <button class="btn primario" id="mSalva">Salva</button>
       </div>`, (s, chiudi) => {
-      setTimeout(() => $("#mPiatto", s).focus(), 50);
+      const br = $("#mRicetta", s); if (br) br.onclick = () => { chiudi(); sceltaVariante(v => formRicettaPasto(iso, pasto, v, null)); };
       const salva = async (piatto, nota) => {
-        const patch = {}; patch[pasto] = piatto; patch["nota_" + pasto] = nota;
-        try { await store.collection("pasti").doc(iso).update(patch); chiudi(); } catch (e) { errore(e); }
+        const patch = {}; patch[pasto] = piatto; patch["nota_" + pasto] = nota; patch[pasto + "_ric"] = null;
+        try { if (ricAtt) await togliAvanzi(iso, pasto, ricAtt); await store.collection("pasti").doc(iso).update(patch); chiudi(); } catch (e) { errore(e); }
       };
       $("#mSalva", s).onclick = () => salva($("#mPiatto", s).value.trim(), $("#mNota", s).value.trim());
       $("#mPiatto", s).onkeydown = e => { if (e.key === "Enter") $("#mSalva", s).click(); };
@@ -219,6 +226,153 @@
       $("#mMarina", s).onclick = () => crea([["scongela", 2], ["marina", 1]]);
       $("#mAmmollo", s).onclick = () => crea([["ammollo", 1]]);
     });
+  }
+
+  /* ---------- PORZIONI E RICETTE NELLA SETTIMANA ---------- */
+  const CATEGORIE = { carbo: "carboidrato", proteina: "proteina", grasso: "grasso", altro: "altro" };
+  const FATTORI_BASE = { carbo: 1.7, proteina: 1.5, grasso: 1.5, altro: 1.5 };
+  const fattori = () => Object.assign({}, FATTORI_BASE, config.fattori || {});
+  /* Categoria di uno slot: quella scelta, altrimenti dedotta dal nome */
+  function catSlot(x) {
+    if (x.cat) return x.cat;
+    const n = (x.nome || "").toLowerCase();
+    if (/protei|legum|legante|uova/.test(n)) return "proteina";
+    if (/grass|formagg|mantec/.test(n)) return "grasso";
+    if (/carbo|servizio|accompagn|base|pane|riso|pasta/.test(n)) return "carbo";
+    return "altro";
+  }
+  const arrot = g => g >= 100 ? Math.round(g / 5) * 5 : Math.round(g);
+
+  /* Ingredienti calcolati: per ogni slot pesato, grammi a porzione per Giada e Francesco e totale da cucinare */
+  function calcolaIngredienti(v, totG, totF) {
+    const sc = scheletri.find(x => x.id === v.scheletroId) || { slot: [] };
+    const f = fattori();
+    return (sc.slot || []).map(x => {
+      const val = (v.ingr || {})[x.id]; if (!val || !(val.testo || val.g)) return null;
+      if (x.tipo !== "pesato" || !val.g) return { nome: x.nome, testo: val.testo, occhio: true };
+      const fat = f[catSlot(x)] || 1;
+      const g = Number(val.g), gF = arrot(g * fat);
+      return { nome: x.nome, testo: val.testo, g, gF, tot: arrot(totG * g + totF * gF), cat: catSlot(x) };
+    }).filter(Boolean);
+  }
+  /* Cerca in dispensa un prodotto con parole in comune */
+  function trovaInDispensa(testo) {
+    const parole = (testo || "").toLowerCase().split(/[^a-zàèéìòù]+/).filter(w => w.length > 3);
+    if (!parole.length) return null;
+    return tuttiGliElementi().find(p => { const n = (p.nome || "").toLowerCase(); return parole.some(w => n.includes(w) || n.split(/\s+/).some(pn => pn.length > 3 && w.includes(pn))); }) || null;
+  }
+  const qtaDisp = p => p._prep ? fmtQta(p) : p.modo === "livello" ? LIVELLI[p.livello ?? 3].toLowerCase() : `${Number(p.qta) || 0}${p.unita ? " " + esc(p.unita) : ""}`;
+
+  function sceltaVariante(onScelta) {
+    apriScheda(`<h3>Scegli una ricetta</h3>
+      <input class="cerca" id="svCerca" type="search" placeholder="Cerca…" autocomplete="off" style="background:#f4f0ff">
+      <div id="svLista"></div>`, (s, chiudi) => {
+      const disegna = () => {
+        const q = $("#svCerca", s).value.trim().toLowerCase();
+        const lista = varianti.filter(v => !q || (v.nome || "").toLowerCase().includes(q) || ((scheletri.find(x => x.id === v.scheletroId) || {}).nome || "").toLowerCase().includes(q))
+          .sort((a, b) => (b.voto || 0) - (a.voto || 0) || (a.nome || "").localeCompare(b.nome || "", "it"));
+        $("#svLista", s).innerHTML = lista.length ? `<div class="lista" style="box-shadow:none;background:#f8f5ff">${lista.map(rigaVariante).join("")}</div>` : `<p class="muted centro">Nessuna ricetta.</p>`;
+        s.querySelectorAll("[data-var]").forEach(b => b.onclick = () => { const v = varianti.find(x => x.id === b.dataset.var); chiudi(); setTimeout(() => onScelta(v), 60); });
+      };
+      $("#svCerca", s).oninput = disegna; disegna();
+    });
+  }
+
+  const contatoreHtml = (id, val) => `<div class="contatore"><button type="button" data-meno-c="${id}">−</button><span class="val" id="${id}">${val}</span><button type="button" data-piu-c="${id}">+</button></div>`;
+
+  function formRicettaPasto(iso, pasto, v, att) {
+    const d = new Date(iso + "T12:00:00");
+    const domani = isoData(piuGiorni(d, 1));
+    const st = Object.assign({ pG: 1, pF: 1, extraG: pasto === "cena" ? 1 : 0, extraF: pasto === "cena" ? 1 : 0, dest: "domani", destGiorno: domani, destPasto: "pranzo" }, att || {});
+    const titolo = `${pasto === "pranzo" ? "Pranzo" : "Cena"} · ${d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" })}`;
+    apriScheda(`
+      <h3 style="text-transform:none">${esc(titolo)}</h3>
+      <p style="margin:-6px 0 12px;font-weight:700;font-size:1.1rem">🍽 ${esc(v.nome)}</p>
+      <div class="porz">
+        <div></div><b>Giada</b><b>Francesco</b>
+        <span>Per questo pasto</span>${contatoreHtml("cPG", st.pG)}${contatoreHtml("cPF", st.pF)}
+        <span>Porzioni extra</span>${contatoreHtml("cEG", st.extraG)}${contatoreHtml("cEF", st.extraF)}
+      </div>
+      <div class="campo" id="rDest"><span>Gli avanzi vanno</span>
+        <div class="scelta" id="rDestScelta"><button type="button" data-v="domani">Pranzo di domani</button><button type="button" data-v="giorno">Un altro giorno</button><button type="button" data-v="freezer">Freezer</button></div>
+        <div class="due" id="rGiorno" style="margin-top:8px"><input type="date" id="rGData" value="${esc(st.destGiorno)}"><select id="rGPasto"><option value="pranzo">Pranzo</option><option value="cena">Cena</option></select></div>
+      </div>
+      <h2 class="gruppo">Ingredienti</h2>
+      <div id="rIngr"></div>
+      <div class="azioni"><button class="btn" id="rTesto">Scrivi a mano</button><button class="btn primario" id="rOk">Salva</button></div>
+      ${att ? `<button class="btn pericolo" id="rTogli" style="width:100%;margin-top:10px">Togli dalla settimana</button>` : ""}`, (s, chiudi) => {
+      const num = id => Number($("#" + id, s).textContent) || 0;
+      s.querySelectorAll("[data-piu-c]").forEach(b => b.onclick = () => { const e = $("#" + b.dataset.piuC, s); e.textContent = num(b.dataset.piuC) + 1; aggiorna(); });
+      s.querySelectorAll("[data-meno-c]").forEach(b => b.onclick = () => { const e = $("#" + b.dataset.menoC, s); e.textContent = Math.max(0, num(b.dataset.menoC) - 1); aggiorna(); });
+      let dest = st.dest;
+      $("#rGPasto", s).value = st.destPasto;
+      scelta($("#rDestScelta", s), dest, x => { dest = x; aggiorna(); });
+      const aggiorna = () => {
+        const extra = num("cEG") + num("cEF");
+        $("#rDest", s).hidden = !extra;
+        $("#rGiorno", s).hidden = dest !== "giorno";
+        const ingr = calcolaIngredienti(v, num("cPG") + num("cEG"), num("cPF") + num("cEF"));
+        $("#rIngr", s).innerHTML = ingr.length ? `<div class="lista" style="box-shadow:none;background:#f8f5ff">${ingr.map((x, i) => {
+          const disp = trovaInDispensa(x.testo);
+          return `<div class="riga"><div class="info"><div class="nome" style="white-space:normal">${esc(x.testo || x.nome)}${x.occhio ? ` <span class="muted small">a occhio</span>` : ` <span class="tag">${x.tot} g</span>`}</div>
+            ${x.occhio ? "" : `<div class="sotto"><span>a porzione: Giada ${x.g} g · Francesco ${x.gF} g</span></div>`}
+            <div class="sotto">${disp ? `<span class="tag casa">✓ in dispensa: ${esc(disp.nome)} (${qtaDisp(disp)})</span>` : ""}</div></div>
+            <button type="button" class="btn piccolo" data-spesa="${i}">+ spesa</button></div>`;
+        }).join("")}</div>` : `<p class="muted">Questa variante non ha ingredienti segnati.</p>`;
+        s.querySelectorAll("[data-spesa]").forEach(b => b.onclick = async () => {
+          const x = ingr[Number(b.dataset.spesa)];
+          try { await store.collection("spesa_extra").add({ nome: `${x.testo || x.nome}${x.occhio ? "" : ` (${x.tot} g)`}`, fatto: false, creato: new Date().toISOString() }); b.textContent = "✓"; b.disabled = true; toast("Aggiunto alla spesa"); } catch (e) { errore(e); }
+        });
+      };
+      aggiorna();
+      $("#rTesto", s).onclick = () => { chiudi(); setTimeout(() => formPasto(iso, pasto, true), 60); };
+      const rt = $("#rTogli", s);
+      if (rt) rt.onclick = async () => {
+        try {
+          await togliAvanzi(iso, pasto, att);
+          const patch = {}; patch[pasto] = ""; patch[pasto + "_ric"] = null;
+          await store.collection("pasti").doc(iso).update(patch); chiudi();
+        } catch (e) { errore(e); }
+      };
+      $("#rOk", s).onclick = async () => {
+        const ric = { varId: v.id, pG: num("cPG"), pF: num("cPF"), extraG: num("cEG"), extraF: num("cEF"), dest, destGiorno: $("#rGData", s).value || domani, destPasto: $("#rGPasto", s).value };
+        const extra = ric.extraG + ric.extraF;
+        try {
+          await togliAvanzi(iso, pasto, att);   // se cambi idea, tolgo gli avanzi messi prima
+          const patch = {}; patch[pasto] = v.nome; patch[pasto + "_ric"] = ric;
+          await store.collection("pasti").doc(iso).update(patch);
+          if (extra) {
+            if (dest === "freezer") {
+              const nome = "Pranzo pronto: " + v.nome;
+              const p = prep.find(x => x.nome === nome);
+              if (p) await store.collection("preparazioni").doc(p.id).update({ qta: (Number(p.qta) || 0) + extra, fatto: oggiISO() });
+              else await store.collection("preparazioni").add({ nome, luogo: "freezer", unita: "porzioni", qta: extra, soglia: null, resa: null, fatto: oggiISO(), note: "Avanzi dalla settimana" });
+            } else {
+              const [gIso, gPasto] = dest === "domani" ? [domani, "pranzo"] : [ric.destGiorno, ric.destPasto];
+              const p2 = {}; p2[gPasto] = "Avanzo: " + v.nome; p2["nota_" + gPasto] = `G${ric.extraG} F${ric.extraF}`; p2[gPasto + "_da"] = iso + "|" + pasto;
+              await store.collection("pasti").doc(gIso).update(p2);
+            }
+          }
+          chiudi(); toast("Aggiunto alla settimana");
+        } catch (e) { errore(e); }
+      };
+    });
+  }
+
+  /* Toglie gli avanzi che una ricetta aveva messo in un'altra cella o nel freezer */
+  async function togliAvanzi(iso, pasto, att) {
+    if (!att || !((att.extraG || 0) + (att.extraF || 0))) return;
+    const extra = (att.extraG || 0) + (att.extraF || 0);
+    if (att.dest === "freezer") {
+      const v = varianti.find(x => x.id === att.varId); if (!v) return;
+      const p = prep.find(x => x.nome === "Pranzo pronto: " + v.nome);
+      if (p) await store.collection("preparazioni").doc(p.id).update({ qta: Math.max(0, (Number(p.qta) || 0) - extra) });
+      return;
+    }
+    const d = new Date(iso + "T12:00:00");
+    const [gIso, gPasto] = att.dest === "domani" ? [isoData(piuGiorni(d, 1)), "pranzo"] : [att.destGiorno, att.destPasto];
+    const cel = pasti[gIso] || {};
+    if (cel[gPasto + "_da"] === iso + "|" + pasto) { const p2 = {}; p2[gPasto] = ""; p2["nota_" + gPasto] = ""; p2[gPasto + "_da"] = null; await store.collection("pasti").doc(gIso).update(p2); }
   }
 
   /* ---------- DISPENSA ---------- */
@@ -586,7 +740,7 @@
       <div class="sett-nav" style="justify-content:flex-start;gap:12px"><button id="indietro" aria-label="Indietro">‹</button><b>${esc(sc.nome)}</b></div>
       <div class="lista scheletro">
         ${(sc.slot || []).map(x => `<div class="riga"><div class="info"><div class="nome">${esc(x.nome)}${x.obblig ? "" : ` <span class="muted small">(facoltativo)</span>`}</div>
-          <div class="sotto"><span class="tag ${x.tipo === "pesato" ? "" : "casa"}">${x.tipo === "pesato" ? "pesato" : "a occhio"}</span>${x.quantita ? `<span>${esc(x.quantita)}</span>` : ""}${x.sugg ? `<span>${esc(x.sugg)}</span>` : ""}</div></div></div>`).join("")}
+          <div class="sotto"><span class="tag ${x.tipo === "pesato" ? "" : "casa"}">${x.tipo === "pesato" ? "pesato · " + CATEGORIE[catSlot(x)] : "a occhio"}</span>${x.quantita ? `<span>${esc(x.quantita)}</span>` : ""}${x.sugg ? `<span>${esc(x.sugg)}</span>` : ""}</div></div></div>`).join("")}
       </div>
       ${sc.promemoria ? `<p class="muted small" style="margin:8px 6px 0">⏰ ${esc(sc.promemoria)}</p>` : ""}
       <div class="azioni"><button class="btn" id="modSch">Modifica scheletro</button><button class="btn primario" id="nuovaVar">+ Nuova variante</button></div>
@@ -607,7 +761,7 @@
       <h3>${esc(v.nome)}</h3>
       ${v.voto ? `<p class="voto" style="margin:-6px 0 10px;font-size:1.2rem">${stelle(v.voto)}</p>` : ""}
       <div class="lista" style="box-shadow:none;background:#f8f5ff">${righe.map(r => `<div class="riga"><div class="info"><div class="sotto" style="font-size:.78rem">${esc(r.x.nome)}</div>
-        <div class="nome" style="white-space:normal">${esc(r.val.testo || "")}${r.val.g ? ` <span class="tag">${esc(r.val.g)} g</span>` : ""}</div></div></div>`).join("") || `<div class="riga muted">Nessun ingrediente segnato</div>`}</div>
+        <div class="nome" style="white-space:normal">${esc(r.val.testo || "")}${r.val.g && r.x.tipo === "pesato" ? ` <span class="tag">G ${esc(r.val.g)} g</span> <span class="tag casa">F ${arrot(r.val.g * (fattori()[catSlot(r.x)] || 1))} g</span>` : ""}</div></div></div>`).join("") || `<div class="riga muted">Nessun ingrediente segnato</div>`}</div>
       ${passi.length ? `<h2 class="gruppo">Procedimento</h2><ol class="passi">${passi.map(t => `<li>${esc(t)}</li>`).join("")}</ol>` : ""}
       ${v.note ? `<h2 class="gruppo">Note</h2><p style="white-space:pre-wrap;margin:0">${esc(v.note)}</p>` : ""}
       <div class="azioni"><button class="btn" id="vDup">Duplica</button><button class="btn primario" id="vMod">Modifica</button></div>`, (s, chiudi) => {
@@ -622,7 +776,7 @@
     let voto = Number(d.voto) || 0;
     apriScheda(`
       <h3>${nuovo ? "Nuova variante" : "Modifica variante"}</h3>
-      <p class="muted small" style="margin:-6px 0 10px">${esc(sc.nome)}</p>
+      <p class="muted small" style="margin:-6px 0 10px">${esc(sc.nome)} · i grammi sono <b>una porzione di Giada</b>: quelli di Francesco li calcola l'app</p>
       <label class="campo"><span>Nome</span><input id="vNome" value="${esc(d.nome)}" placeholder="es. Pasta zucca e ceci" autocomplete="off"></label>
       ${(sc.slot || []).map(x => { const val = d.ingr[x.id] || {}; return `
         <div class="campo slot-campo"><span>${esc(x.nome)}${x.obblig ? "" : " (facoltativo)"}${x.quantita ? ` · ${esc(x.quantita)}` : ""}</span>
@@ -667,9 +821,10 @@
     const d = Object.assign({ nome: "", etichette: "", promemoria: "", slot: [{ id: nuovoSlotId(), nome: "Carboidrato", tipo: "pesato", quantita: "", sugg: "", obblig: true }] }, sc ? JSON.parse(JSON.stringify(sc)) : {});
     let slot = d.slot || [];
     const rigaSlot = (x, i) => `<div class="slot-ed" data-i="${i}">
-        <div class="due" style="grid-template-columns:1fr auto auto;align-items:center">
+        <div class="due" style="grid-template-columns:1fr auto auto auto;align-items:center;gap:6px">
           <input class="sNome" value="${esc(x.nome)}" placeholder="Nome slot (es. Proteina)">
           <button type="button" class="btn piccolo sTipo">${x.tipo === "pesato" ? "pesato" : "a occhio"}</button>
+          ${x.tipo === "pesato" ? `<button type="button" class="btn piccolo sCat">${CATEGORIE[catSlot(x)]}</button>` : ""}
           <button type="button" class="btn piccolo pericolo sVia" aria-label="Togli">✕</button>
         </div>
         <div class="due" style="margin-top:6px">
@@ -696,6 +851,7 @@
           const i = Number(el.dataset.i);
           $(".sTipo", el).onclick = () => { leggiSlot(); slot[i].tipo = slot[i].tipo === "pesato" ? "occhio" : "pesato"; disegna(); };
           $(".sVia", el).onclick = () => { leggiSlot(); slot.splice(i, 1); disegna(); };
+          const bc = $(".sCat", el); if (bc) bc.onclick = () => { leggiSlot(); const k = Object.keys(CATEGORIE); slot[i].cat = k[(k.indexOf(catSlot(slot[i])) + 1) % k.length]; disegna(); };
         });
       };
       disegna();
@@ -928,12 +1084,14 @@
       <div class="codice">${esc(info.codice || "—")}</div>
       <p class="muted small" style="margin:0 0 4px">Account: ${esc(utente.email)}</p>
       <div class="azioni" style="flex-direction:column">
+        <button class="btn" id="iPorz">Porzioni di Francesco (moltiplicatori)</button>
         <button class="btn" id="iNotifiche">Notifiche su questo telefono: …</button>
         <button class="btn" id="iEsporta">Esporta dati (copia di sicurezza)</button>
         <button class="btn pericolo" id="iEsci">Esci</button>
       </div>
       <p class="versione">App pasti · versione ${VERSIONE_APP}</p>`, (s) => {
       $("#iEsporta", s).onclick = esporta;
+      $("#iPorz", s).onclick = () => { formFattori(); };
       const bN = $("#iNotifiche", s);
       const aggiornaBN = async () => { bN.textContent = "Notifiche su questo telefono: " + ((await notificheAttive()) ? "attive ✓ (tocca per spegnere)" : "spente (tocca per attivare)"); };
       aggiornaBN();
@@ -942,10 +1100,24 @@
     });
   }
 
+  function formFattori() {
+    const f = fattori();
+    apriScheda(`<h3>Porzioni di Francesco</h3>
+      <p class="muted small" style="margin:-6px 0 12px">Le varianti sono scritte con la porzione di Giada. Per Francesco i grammi vengono moltiplicati così (calcolati dai vostri obiettivi). Le verdure e gli ingredienti a occhio non contano.</p>
+      ${Object.entries(CATEGORIE).map(([k, n]) => `<label class="campo"><span>${n[0].toUpperCase() + n.slice(1)}</span><input type="number" step="0.1" min="0" data-f="${k}" value="${f[k]}"></label>`).join("")}
+      <div class="azioni"><button class="btn" id="fBase">Valori iniziali</button><button class="btn primario" id="fSalva">Salva</button></div>`, (s, chiudi) => {
+      $("#fBase", s).onclick = () => s.querySelectorAll("[data-f]").forEach(i => i.value = FATTORI_BASE[i.dataset.f]);
+      $("#fSalva", s).onclick = async () => {
+        const nuovi = {}; s.querySelectorAll("[data-f]").forEach(i => nuovi[i.dataset.f] = Number(String(i.value).replace(",", ".")) || 1);
+        try { await store.collection("config").doc("porzioni").update({ fattori: nuovi }); config.fattori = nuovi; chiudi(); toast("Moltiplicatori salvati"); } catch (e) { errore(e); }
+      };
+    });
+  }
+
   async function esporta() {
     try {
       const out = { app: "app-pasti", versione: VERSIONE_APP, esportato: new Date().toISOString(), dati: {} };
-      for (const c of ["pasti", "prodotti", "spesa_extra", "preparazioni", "promemoria", "scheletri", "varianti"]) {
+      for (const c of ["pasti", "prodotti", "spesa_extra", "preparazioni", "promemoria", "scheletri", "varianti", "config"]) {
         const r = await store.collection(c).get();
         out.dati[c] = r.docs.map(d => Object.assign({ id: d.id }, d.data()));
       }
@@ -1054,6 +1226,7 @@
     store = window.APStore.creaStore(sb, casa);
     $("#tabs").hidden = false; $("#btnImpostazioni").hidden = false;
     store.collection("prodotti").onSnapshot(r => { prodotti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
+    store.collection("config").onSnapshot(r => { config = {}; r.docs.forEach(d => { if (d.id === "porzioni") config = d.data(); }); }, errore);
     store.collection("scheletri").onSnapshot(r => { scheletri = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("varianti").onSnapshot(r => { varianti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("promemoria").onSnapshot(r => { prom = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
