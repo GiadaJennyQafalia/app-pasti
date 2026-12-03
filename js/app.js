@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.1.0";
+  const VERSIONE_APP = "0.1.1";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -309,19 +309,33 @@
     } catch (e) { errore(e); }
   }
 
+  /* Pulsante "occhio" per mostrare o nascondere la password */
+  const OCCHIO = `<button type="button" class="occhio" aria-label="Mostra password" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="barra" d="M4 4l16 16"/></svg></button>`;
+  function attivaOcchi(el) {
+    el.querySelectorAll(".occhio").forEach(b => b.onclick = e => {
+      e.preventDefault();
+      const inp = b.parentElement.querySelector("input");
+      const vedi = inp.type === "password";
+      inp.type = vedi ? "text" : "password";
+      b.setAttribute("aria-pressed", String(vedi));
+      b.setAttribute("aria-label", vedi ? "Nascondi password" : "Mostra password");
+    });
+  }
+
   /* ---------- ACCESSO ---------- */
   function schermataAccesso() {
     $("#tabs").hidden = true; $("#fab").hidden = true; $("#btnImpostazioni").hidden = true;
     view.innerHTML = `<div class="accesso">
       <h2>Benvenuta</h2><p class="muted">Entra con il tuo account. Tu e Francesco avete ognuno il vostro.</p>
       <label class="campo"><span>Email</span><input id="aMail" type="email" autocomplete="email"></label>
-      <label class="campo"><span>Password</span><input id="aPass" type="password" autocomplete="current-password"></label>
+      <label class="campo"><span>Password</span><span class="pass"><input id="aPass" type="password" autocomplete="current-password">${OCCHIO}</span></label>
       <div class="errore" id="aErr"></div>
       <div class="azioni" style="flex-direction:column">
         <button class="btn primario" id="aEntra">Entra</button>
         <button class="btn" id="aCrea">Crea un account</button>
         <button class="btn" id="aReset" style="border:0;background:none;font-weight:500">Password dimenticata?</button>
       </div></div>`;
+    attivaOcchi(view);
     const mail = () => $("#aMail").value.trim(), pass = () => $("#aPass").value;
     const err = m => $("#aErr").textContent = m || "";
     $("#aEntra").onclick = async () => {
@@ -346,8 +360,9 @@
 
   function chiediNuovaPassword() {
     apriScheda(`<h3>Nuova password</h3>
-      <label class="campo"><span>Nuova password</span><input id="nPass" type="password" autocomplete="new-password"></label>
+      <label class="campo"><span>Nuova password</span><span class="pass"><input id="nPass" type="password" autocomplete="new-password">${OCCHIO}</span></label>
       <div class="azioni"><button class="btn primario" id="nSalva">Salva</button></div>`, (s, chiudi) => {
+      attivaOcchi(s);
       $("#nSalva", s).onclick = async () => {
         const p = $("#nPass", s).value;
         if (p.length < 6) return toast("Almeno 6 caratteri");
