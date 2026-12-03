@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.5.0";
+  const VERSIONE_APP = "0.6.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -19,7 +19,7 @@
   const view = $("#view");
 
   let sb = null, store = null, utente = null, casa = null;
-  let prodotti = [], extra = [], prep = [], pasti = {};
+  let prodotti = [], extra = [], prep = [], pasti = {}, prom = [];
   let lunediVisto = null;
   let vista = "settimana", filtroLuogo = "tutti", testoCerca = "";
 
@@ -111,11 +111,11 @@
   function render() {
     if (vista === "settimana") { $("#fab").hidden = true; return renderSettimana(); }
     const fab = $("#fab");
-    fab.hidden = !(vista === "dispensa" || vista === "preparazioni");
+    fab.hidden = !(vista === "dispensa" || vista === "preparazioni" || vista === "promemoria");
     if (vista === "dispensa") renderDispensa();
     else if (vista === "spesa") renderSpesa();
     else if (vista === "preparazioni") renderPreparazioni();
-    else if (vista === "promemoria") renderInArrivo("Promemoria", "Scongela, marina, ammollo e cuoci, con le notifiche a tutti e due.");
+    else if (vista === "promemoria") renderPromemoria();
   }
   function renderInArrivo(titolo, testo) {
     view.innerHTML = `<div class="vuoto"><b>${esc(titolo)}</b>${esc(testo)}<br><br><span class="small">Arriva nel prossimo passo.</span></div>`;
@@ -188,6 +188,8 @@
       <label class="campo"><span>Piatto</span><input id="mPiatto" value="${esc(att[pasto] || "")}" placeholder="${esc(ip || "es. Pasta zucca e ceci")}" autocomplete="off"></label>
       <label class="campo"><span>Nota (facoltativa)</span><input id="mNota" value="${esc(att["nota_" + pasto] || "")}" placeholder="es. porzione extra per domani" autocomplete="off"></label>
       ${ip ? `<p class="muted small" style="margin:-4px 0 8px">Se lo lasci vuoto vale: ${esc(ip)}</p>` : ""}
+      <div class="campo"><span>Promemoria per questo piatto (alle 20:00)</span>
+        <div class="scelta"><button type="button" id="mScong">Scongela la sera prima</button><button type="button" id="mMarina">Marina la sera prima</button><button type="button" id="mAmmollo">Ammollo la sera prima</button></div></div>
       <div class="azioni">
         <button class="btn" id="mSvuota">Svuota</button>
         <button class="btn primario" id="mSalva">Salva</button>
@@ -200,6 +202,19 @@
       $("#mSalva", s).onclick = () => salva($("#mPiatto", s).value.trim(), $("#mNota", s).value.trim());
       $("#mPiatto", s).onkeydown = e => { if (e.key === "Enter") $("#mSalva", s).click(); };
       $("#mSvuota", s).onclick = () => salva("", "");
+      const piattoOra = () => $("#mPiatto", s).value.trim() || att[pasto] || "il piatto di " + (pasto === "pranzo" ? "pranzo" : "cena");
+      const crea = async (lista) => {
+        try {
+          for (const [tipo, giorniPrima] of lista) {
+            const g = new Date(iso + "T20:00:00"); g.setDate(g.getDate() - giorniPrima);
+            await salvaPromemoria({ tipo, cosa: piattoOra(), ts: g.getTime(), pasto: iso + "|" + pasto });
+          }
+          toast(lista.length > 1 ? "Promemoria creati" : "Promemoria creato");
+        } catch (e) { errore(e); }
+      };
+      $("#mScong", s).onclick = () => crea([["scongela", 1]]);
+      $("#mMarina", s).onclick = () => crea([["scongela", 2], ["marina", 1]]);
+      $("#mAmmollo", s).onclick = () => crea([["ammollo", 1]]);
     });
   }
 
@@ -491,6 +506,128 @@
     });
   }
 
+  /* ---------- PROMEMORIA ---------- */
+  const TIPI = { scongela: "Scongela", marina: "Marina", ammollo: "Metti in ammollo", cuoci: "Metti a cuocere", altro: "Ricorda" };
+  const titoloProm = d => d.tipo === "altro" ? (d.cosa || "Promemoria") : `${TIPI[d.tipo] || "Ricorda"}: ${d.cosa || ""}`.trim();
+  async function salvaPromemoria({ tipo, cosa, ts, pasto = null }, id = null) {
+    const d = { tipo, cosa, ts, pasto, fatto: false, titolo: titoloProm({ tipo, cosa }), testo: quandoTesto(ts, true), creato: new Date().toISOString() };
+    if (id) await store.collection("promemoria").doc(id).set(d); else await store.collection("promemoria").add(d);
+  }
+  function quandoTesto(ts, breve) {
+    const d = new Date(ts), oggi = new Date(); oggi.setHours(0, 0, 0, 0);
+    const g = Math.round((new Date(d).setHours(0, 0, 0, 0) - oggi) / DAY_MS);
+    const ora = d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+    const giorno = g === 0 ? "oggi" : g === 1 ? "domani" : g === -1 ? "ieri" : d.toLocaleDateString("it-IT", { weekday: breve ? "short" : "long", day: "numeric", month: "short" });
+    return `${giorno} alle ${ora}`;
+  }
+  const DAY_MS = 86400000;
+
+  function renderPromemoria() {
+    const ora = Date.now();
+    const daFare = prom.filter(p => !p.fatto).sort((a, b) => a.ts - b.ts);
+    const fatti = prom.filter(p => p.fatto && ora - (p.fattoTs || p.ts) < 3 * DAY_MS).sort((a, b) => b.ts - a.ts);
+    const oggiFine = new Date(); oggiFine.setHours(23, 59, 59, 999);
+    const domFine = new Date(oggiFine.getTime() + DAY_MS);
+    const gruppi = [
+      ["Da fare adesso", daFare.filter(p => p.ts <= ora)],
+      ["Oggi", daFare.filter(p => p.ts > ora && p.ts <= oggiFine)],
+      ["Domani", daFare.filter(p => p.ts > oggiFine && p.ts <= domFine)],
+      ["Più avanti", daFare.filter(p => p.ts > domFine)],
+      ["Fatti", fatti]
+    ].filter(([, l]) => l.length);
+    const riga = p => `<label class="riga${p.fatto ? " fatto" : ""}">
+        <input type="checkbox" data-pfatto="${p.id}" ${p.fatto ? "checked" : ""} class="spunta-tonda">
+        <div class="info"><button class="apri" data-apri-prom="${p.id}" type="button"><div class="nome">${esc(titoloProm(p))}</div>
+          <div class="sotto"><span class="tag tipo-${esc(p.tipo)}">${esc(TIPI[p.tipo] ? p.tipo : "altro")}</span><span>${esc(quandoTesto(p.ts))}</span></div></button></div>
+      </label>`;
+    view.innerHTML = `
+      ${notificheAvviso()}
+      ${gruppi.length ? gruppi.map(([t, l]) => `<h2 class="gruppo">${t}</h2><div class="lista">${l.map(riga).join("")}</div>`).join("")
+        : `<div class="vuoto"><b>Nessun promemoria</b>Premi + per crearne uno, oppure aggiungilo da un piatto nella scheda Settimana.</div>`}`;
+    view.querySelectorAll("[data-pfatto]").forEach(c => c.onchange = () => store.collection("promemoria").doc(c.dataset.pfatto).update({ fatto: c.checked, fattoTs: Date.now() }).catch(errore));
+    view.querySelectorAll("[data-apri-prom]").forEach(b => b.onclick = e => { e.preventDefault(); formPromemoria(prom.find(p => p.id === b.dataset.apriProm)); });
+    const ba = $("#attivaNotifiche"); if (ba) ba.onclick = async () => { try { await pushAttiva(); render(); } catch (e) { errore(e); } };
+  }
+
+  function formPromemoria(p) {
+    const nuovo = !p;
+    const base = new Date(); base.setHours(20, 0, 0, 0); if (base.getTime() < Date.now()) base.setDate(base.getDate() + 1);
+    const d = Object.assign({ tipo: "scongela", cosa: "", ts: base.getTime() }, p || {});
+    const dt = new Date(d.ts);
+    const dataISO = x => new Date(x - x.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    apriScheda(`
+      <h3>${nuovo ? "Nuovo promemoria" : "Promemoria"}</h3>
+      <div class="campo"><span>Cosa devi fare</span><div class="scelta" id="rTipo">${Object.entries(TIPI).map(([k, v]) => `<button type="button" data-v="${k}">${k === "altro" ? "Altro" : v}</button>`).join("")}</div></div>
+      <label class="campo"><span id="rCosaLab">Cosa</span><input id="rCosa" value="${esc(d.cosa)}" placeholder="es. il pollo" autocomplete="off"></label>
+      <div class="campo"><span>Quando</span><div class="scelta" id="rVeloce"><button type="button" data-v="stasera">Stasera 20:00</button><button type="button" data-v="domattina">Domattina 8:00</button><button type="button" data-v="domsera">Domani 20:00</button></div></div>
+      <div class="due">
+        <label class="campo"><span>Giorno</span><input id="rData" type="date" value="${dataISO(dt)}"></label>
+        <label class="campo"><span>Ora</span><input id="rOra" type="time" value="${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}"></label>
+      </div>
+      <div class="azioni">
+        ${nuovo ? `<button class="btn" id="rAnnulla">Annulla</button>` : `<button class="btn pericolo" id="rElimina">Elimina</button>`}
+        <button class="btn primario" id="rSalva">Salva</button>
+      </div>`, (s, chiudi) => {
+      let tipo = d.tipo;
+      const etich = () => { $("#rCosaLab", s).textContent = tipo === "altro" ? "Testo del promemoria" : "Cosa"; $("#rCosa", s).placeholder = tipo === "altro" ? "es. fare il pane" : "es. il pollo"; };
+      scelta($("#rTipo", s), tipo, v => { tipo = v; etich(); }); etich();
+      s.querySelectorAll("#rVeloce button").forEach(b => b.onclick = () => {
+        const x = new Date();
+        if (b.dataset.v === "stasera") x.setHours(20, 0, 0, 0);
+        if (b.dataset.v === "domattina") { x.setDate(x.getDate() + 1); x.setHours(8, 0, 0, 0); }
+        if (b.dataset.v === "domsera") { x.setDate(x.getDate() + 1); x.setHours(20, 0, 0, 0); }
+        $("#rData", s).value = dataISO(x); $("#rOra", s).value = String(x.getHours()).padStart(2, "0") + ":00";
+      });
+      $("#rSalva", s).onclick = async () => {
+        const cosa = $("#rCosa", s).value.trim();
+        if (!cosa) { $("#rCosa", s).focus(); toast("Scrivi cosa devi fare"); return; }
+        const ts = new Date(`${$("#rData", s).value}T${$("#rOra", s).value || "20:00"}:00`).getTime();
+        if (!ts) { toast("Scegli giorno e ora"); return; }
+        try { await salvaPromemoria({ tipo, cosa, ts, pasto: d.pasto || null }, nuovo ? null : p.id); chiudi(); } catch (e) { errore(e); }
+      };
+      if (nuovo) $("#rAnnulla", s).onclick = chiudi;
+      else $("#rElimina", s).onclick = async () => { try { await store.collection("promemoria").doc(p.id).delete(); chiudi(); } catch (e) { errore(e); } };
+    });
+  }
+
+  /* ---------- NOTIFICHE PUSH (anche ad app chiusa) ---------- */
+  const VAPID_PUB = "BORD63_735B9I55qiCFm1DoyeAiTf2HFbc5MyF24-IOejN7iXlJYGV4LCvLNqMeC1CJzpBe53DeBPKRjY3-KXjI";
+  const pushPossibile = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  function idTelefono() { try { let d = localStorage.getItem("ap-dev"); if (!d) { d = Math.random().toString(36).slice(2, 10); localStorage.setItem("ap-dev", d); } return d; } catch (e) { return "tel"; } }
+  const pushDocId = () => utente.id.slice(0, 8) + "_" + idTelefono();
+  const b64Uint8 = b => { const p = "=".repeat((4 - b.length % 4) % 4), r = atob((b + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from([...r].map(c => c.charCodeAt(0))); };
+  async function notificheAttive() {
+    if (!pushPossibile() || Notification.permission !== "granted") return false;
+    try { const reg = await navigator.serviceWorker.ready; return !!(await reg.pushManager.getSubscription()) && !!(await store.collection("push").doc(pushDocId()).get()).exists; } catch (e) { return false; }
+  }
+  async function pushAttiva() {
+    if (!pushPossibile()) throw new Error("questo browser non supporta le notifiche. Installa l'app dalla schermata Home.");
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") throw new Error("permesso negato. Puoi riattivarlo dalle impostazioni del telefono.");
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    const chiave = b64Uint8(VAPID_PUB);
+    if (sub) { const k = sub.options && sub.options.applicationServerKey, a = k ? new Uint8Array(k) : null; if (!a || a.length !== chiave.length || a.some((v, i) => v !== chiave[i])) { try { await sub.unsubscribe(); } catch (e) {} sub = null; } }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chiave });
+    await store.collection("push").doc(pushDocId()).set({ on: true, utente: utente.id, email: utente.email, sub: sub.toJSON(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Rome", ts: Date.now() });
+    toast("Notifiche attive su questo telefono");
+  }
+  async function pushSpegni() {
+    try { const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (e) { console.error(e); }
+    await store.collection("push").doc(pushDocId()).delete();
+    toast("Notifiche spente su questo telefono");
+  }
+  /* All'apertura rinnova l'indirizzo di notifica (può cambiare nel tempo) */
+  async function pushRinnova() {
+    if (!pushPossibile() || Notification.permission !== "granted") return;
+    try { const d = await store.collection("push").doc(pushDocId()).get(); if (d.exists) { const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription(); if (sub) await store.collection("push").doc(pushDocId()).update({ sub: sub.toJSON(), ts: Date.now() }); } } catch (e) { console.error(e); }
+  }
+  let notifOk = null;
+  function notificheAvviso() {
+    if (notifOk === null) { notificheAttive().then(v => { notifOk = v; if (!v && vista === "promemoria") render(); }); return ""; }
+    return notifOk ? "" : `<div class="avviso"><b>Notifiche spente</b><span>Attivale per ricevere i promemoria anche ad app chiusa.</span><button class="btn primario piccolo" id="attivaNotifiche">Attiva</button></div>`;
+  }
+
   /* ---------- DA COMPRARE ---------- */
   function renderSpesa() {
     const bassi = prodotti.filter(inSpesa).sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "it"));
@@ -555,11 +692,16 @@
       <div class="codice">${esc(info.codice || "—")}</div>
       <p class="muted small" style="margin:0 0 4px">Account: ${esc(utente.email)}</p>
       <div class="azioni" style="flex-direction:column">
+        <button class="btn" id="iNotifiche">Notifiche su questo telefono: …</button>
         <button class="btn" id="iEsporta">Esporta dati (copia di sicurezza)</button>
         <button class="btn pericolo" id="iEsci">Esci</button>
       </div>
       <p class="versione">App pasti · versione ${VERSIONE_APP}</p>`, (s) => {
       $("#iEsporta", s).onclick = esporta;
+      const bN = $("#iNotifiche", s);
+      const aggiornaBN = async () => { bN.textContent = "Notifiche su questo telefono: " + ((await notificheAttive()) ? "attive ✓ (tocca per spegnere)" : "spente (tocca per attivare)"); };
+      aggiornaBN();
+      bN.onclick = async () => { bN.disabled = true; try { if (await notificheAttive()) await pushSpegni(); else await pushAttiva(); } catch (e) { errore(e); } bN.disabled = false; aggiornaBN(); };
       $("#iEsci", s).onclick = async () => { try { localStorage.removeItem("ap-casa"); } catch (e) {} await sb.auth.signOut(); location.reload(); };
     });
   }
@@ -567,7 +709,7 @@
   async function esporta() {
     try {
       const out = { app: "app-pasti", versione: VERSIONE_APP, esportato: new Date().toISOString(), dati: {} };
-      for (const c of ["pasti", "prodotti", "spesa_extra", "preparazioni"]) {
+      for (const c of ["pasti", "prodotti", "spesa_extra", "preparazioni", "promemoria"]) {
         const r = await store.collection(c).get();
         out.dati[c] = r.docs.map(d => Object.assign({ id: d.id }, d.data()));
       }
@@ -676,10 +818,12 @@
     store = window.APStore.creaStore(sb, casa);
     $("#tabs").hidden = false; $("#btnImpostazioni").hidden = false;
     store.collection("prodotti").onSnapshot(r => { prodotti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
+    store.collection("promemoria").onSnapshot(r => { prom = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("pasti").onSnapshot(r => { pasti = {}; r.docs.forEach(d => pasti[d.id] = d.data()); aggiornaVista(); }, errore);
     store.collection("preparazioni").onSnapshot(r => { prep = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("spesa_extra").onSnapshot(r => { extra = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") store.ricarica(); });
+    pushRinnova();
     render();
   }
 
@@ -724,7 +868,7 @@
     sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
     sb.auth.onAuthStateChange(ev => { if (ev === "PASSWORD_RECOVERY") chiediNuovaPassword(); });
     document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => vai(b.dataset.view));
-    $("#fab").onclick = () => vista === "preparazioni" ? formPrep(null) : formProdotto(null);
+    $("#fab").onclick = () => vista === "preparazioni" ? formPrep(null) : vista === "promemoria" ? formPromemoria(null) : formProdotto(null);
     $("#btnImpostazioni").onclick = impostazioni;
     avvia().catch(errore);
   }

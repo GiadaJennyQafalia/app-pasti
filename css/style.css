@@ -214,3 +214,16 @@ h2.gruppo { font-size: 1.15rem; color: var(--ink); letter-spacing: .02em; margin
 .contatore.grande input { width: 110px; text-align: center; font-family: "Anton"; font-size: 2rem; border: 0; background: #f4f0ff; border-radius: 16px; padding: 6px; }
 .contatore.grande .unita { color: var(--muted); min-width: 0; }
 .toast { bottom: auto; top: calc(env(safe-area-inset-top) + 14px); }
+
+/* Promemoria */
+.spunta-tonda { width: 26px; height: 26px; accent-color: var(--acc); flex: none; }
+.riga.fatto .nome { text-decoration: line-through; opacity: .5; }
+.tag.tipo-scongela { background: #d8ecff; color: #1d5fa8; }
+.tag.tipo-marina { background: #ffe2c4; color: #a3530a; }
+.tag.tipo-ammollo { background: #d7f5ea; color: #13724f; }
+.tag.tipo-cuoci { background: var(--rosa); color: #b0156a; }
+.tag.tipo-altro { background: #ece6ff; color: var(--acc); }
+.avviso { background: var(--scuro); color: #fff; border-radius: 24px; padding: 14px 16px; display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; margin-bottom: 8px; }
+.avviso b { font-family: "Anton"; font-weight: 400; text-transform: uppercase; letter-spacing: .02em; color: var(--lime); }
+.avviso span { font-size: .88rem; grid-column: 1; opacity: .85; }
+.avviso .btn { grid-row: 1 / span 2; grid-column: 2; background: var(--lime); color: var(--scuro); }
