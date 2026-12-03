@@ -1,17 +1,18 @@
+@font-face { font-family: "Anton"; src: url(../fonts/anton-latin-400-normal.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "DM Sans"; font-weight: 400; src: url(../fonts/dm-sans-latin-400-normal.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "DM Sans"; font-weight: 600; src: url(../fonts/dm-sans-latin-600-normal.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "DM Sans"; font-weight: 700; src: url(../fonts/dm-sans-latin-700-normal.woff2) format("woff2"); font-display: swap; }
 /* App pasti · stile minimale, chiaro/scuro automatico */
 :root {
-  --bg: #f6f4ef; --card: #ffffff; --ink: #1f2522; --muted: #6b726e; --line: #e4e0d6;
-  --acc: #2f5d50; --acc-soft: #dfeae5; --warn: #b5541c; --warn-soft: #f8e6da; --ok: #4f7f3a;
+  --bg: #e3d9ff; --card: #ffffff; --ink: #1b1530; --muted: #6b6290; --line: #ece6ff;
+  --acc: #7b5cff; --acc-soft: #d6f56a; --warn: #e2358a; --warn-soft: #ffd3ea; --ok: #4f7f3a;
+  --lime: #d6f56a; --rosa: #ffd3ea; --scuro: #1b1530;
   --r: 14px; --tabs-h: 64px;
-  color-scheme: light dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #151917; --card: #1f2522; --ink: #ecefec; --muted: #9aa39e; --line: #2e3532;
-    --acc: #7fb8a4; --acc-soft: #23362f; --warn: #f0a070; --warn-soft: #3a271c; --ok: #9cc983; }
+  color-scheme: light;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--ink); }
-body { font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; padding-bottom: calc(var(--tabs-h) + env(safe-area-inset-bottom) + 16px); }
+body { font: 16px/1.45 "DM Sans", system-ui, sans-serif; padding-bottom: calc(var(--tabs-h) + env(safe-area-inset-bottom) + 40px); }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 .muted { color: var(--muted); }
@@ -133,3 +134,74 @@ h2.gruppo { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; 
 .riepilogo { display: flex; gap: 8px; margin-top: 12px; }
 .riepilogo button { flex: 1; text-align: left; border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 10px 12px; font-size: .88rem; }
 .riepilogo b { display: block; font-size: 1.2rem; }
+
+
+/* =================== STILE "POP PASTELLO" =================== */
+.display, h1, h2.gruppo, .scheda h3, .accesso h2 { font-family: "Anton", "DM Sans", sans-serif; font-weight: 400; text-transform: uppercase; letter-spacing: .01em; }
+
+.top { background: var(--bg); border: 0; }
+.top h1 { font-size: 2rem; line-height: 1; }
+.top .icon-btn { background: #fff; }
+
+/* Settimana */
+.sett-nav b { font-family: "Anton"; font-weight: 400; font-size: 1.3rem; text-transform: uppercase; }
+.sett-nav button { border: 0; background: var(--scuro); color: var(--lime); border-radius: 50%; }
+.tabella { border: 0; border-radius: 28px; padding: 4px 0; box-shadow: 0 10px 30px rgba(123,92,255,.18); }
+.tabella > div { border-top: 1px solid #efeaff; }
+.tabella > .th { background: none; text-align: center; color: var(--ink); }
+.tabella > .th:nth-child(2) { background: var(--rosa); border-radius: 999px; margin: 6px 4px; }
+.tabella > .th:nth-child(3) { background: var(--lime); border-radius: 999px; margin: 6px 4px; }
+.tabella .giorno { font-family: "Anton"; font-weight: 400; text-transform: uppercase; font-size: 1.05rem; letter-spacing: .02em; }
+.tabella .cella { border-left: 1px solid #efeaff; font-weight: 600; }
+.tabella .oggi { background: #f1ffc4; }
+.tabella .giorno.oggi { background: var(--lime); }
+.riepilogo button { border: 0; border-radius: 26px; display: flex; align-items: center; gap: 12px; padding: 12px; }
+.riepilogo button:first-child { background: var(--rosa); }
+.riepilogo button:last-child { background: var(--lime); }
+.fiore, .riepilogo b { flex: none; width: 50px; height: 50px; display: grid; place-items: center; font-family: "Anton"; font-weight: 400; font-size: 1.4rem; color: #fff; background: var(--acc);
+  -webkit-mask: var(--fiore) center/contain no-repeat; mask: var(--fiore) center/contain no-repeat; }
+.riepilogo button:last-child b { background: var(--scuro); color: var(--lime); }
+:root { --fiore: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 2c7 0 10 9 16 11s15-3 19 3-1 13 1 19 11 9 11 15-9 9-11 15 5 13 1 19-13 1-19 3-9 11-16 11-10-9-16-11-15 3-19-3 1-13-1-19-11-9-11-15 9-9 11-15-5-13-1-19 13-1 19-3 9-11 16-11z'/%3E%3C/svg%3E"); }
+
+/* Barra in basso a pillola */
+.tabs { left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom)); border-radius: 999px; background: var(--scuro); border: 0; padding: 0 6px; }
+.tabs button { color: #b6acd9; height: 58px; }
+.tabs button[aria-current="page"] { color: var(--scuro); background: var(--lime); border-radius: 999px; margin: 6px 0; height: 46px; font-weight: 700; }
+.fab { background: var(--acc); color: #fff; border-radius: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); box-shadow: 0 8px 20px rgba(123,92,255,.4); }
+.toast { bottom: calc(150px + env(safe-area-inset-bottom)); border-radius: 999px; background: var(--scuro); color: var(--lime); }
+
+/* Filtri, ricerca, elenchi */
+.chip { border: 0; background: #fff; font-weight: 600; }
+.chip[aria-pressed="true"] { background: var(--scuro); color: var(--lime); }
+.cerca { border: 0; border-radius: 999px; padding: 12px 18px; }
+h2.gruppo { font-size: 1.15rem; color: var(--ink); letter-spacing: .02em; margin: 20px 4px 8px; }
+.lista { border: 0; border-radius: 24px; box-shadow: 0 6px 20px rgba(123,92,255,.12); }
+.riga { border-top: 1px solid #f1edff; padding: 12px 14px; }
+.tag { background: var(--lime); color: var(--scuro); }
+.tag.warn { background: var(--rosa); color: #b0156a; }
+.contatore button { border: 0; background: #f1edff; border-radius: 50%; color: var(--acc); font-weight: 700; }
+.contatore .val { font-family: "Anton"; font-weight: 400; font-size: 1.15rem; }
+.livello i { width: 10px; height: 24px; border-radius: 999px; background: #ebe5ff; }
+.livello i.on { background: var(--acc); }
+.livello.basso i.on { background: var(--warn); }
+.vuoto { background: #fff; border-radius: 26px; }
+.vuoto b { font-family: "Anton"; font-weight: 400; text-transform: uppercase; font-size: 1.3rem; letter-spacing: .02em; }
+
+/* Schede e pulsanti */
+.velo { background: rgba(27,21,48,.45); }
+.scheda { border-radius: 28px 28px 0 0; }
+.scheda h3 { font-size: 1.5rem; }
+.campo input, .campo select, .campo textarea { border: 0; background: #f4f0ff; border-radius: 14px; }
+.scelta button { border: 0; background: #f4f0ff; border-radius: 999px; font-weight: 600; }
+.scelta button[aria-pressed="true"] { background: var(--scuro); color: var(--lime); }
+.btn { border: 0; background: #f4f0ff; border-radius: 999px; }
+.btn.primario { background: var(--acc); color: #fff; }
+.btn.pericolo { background: var(--rosa); color: #b0156a; }
+.riepilogo, .riga .btn.piccolo { }
+.riga .btn.piccolo { background: var(--lime); color: var(--scuro); }
+.codice { background: var(--lime); color: var(--scuro); border-radius: 999px; font-family: "Anton"; font-weight: 400; letter-spacing: .06em; }
+.accesso h2 { font-size: 2.4rem; line-height: 1; margin-bottom: 8px; }
+.accesso { background: #fff; padding: 24px 20px; border-radius: 28px; box-shadow: 0 10px 30px rgba(123,92,255,.18); }
+.sett-nav, main { }
+.tabs button { white-space: nowrap; letter-spacing: -.01em; }
+.campo input:focus, .campo textarea:focus, .cerca:focus { outline: 2px solid var(--acc); outline-offset: 0; }

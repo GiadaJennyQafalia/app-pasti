@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.3.0";
+  const VERSIONE_APP = "0.4.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
