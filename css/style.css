@@ -205,3 +205,12 @@ h2.gruppo { font-size: 1.15rem; color: var(--ink); letter-spacing: .02em; margin
 .sett-nav, main { }
 .tabs button { white-space: nowrap; letter-spacing: -.01em; }
 .campo input:focus, .campo textarea:focus, .cerca:focus { outline: 2px solid var(--acc); outline-offset: 0; }
+
+/* Scelte su più righe (luoghi) */
+.scelta button { flex: 1 1 auto; min-width: 0; white-space: nowrap; padding: 10px 14px; }
+.tag.casa { background: #e6defe; color: var(--acc); }
+.contatore.grande { justify-content: center; gap: 10px; margin: 8px 0; }
+.contatore.grande button { width: 52px; height: 52px; font-size: 1.6rem; }
+.contatore.grande input { width: 110px; text-align: center; font-family: "Anton"; font-size: 2rem; border: 0; background: #f4f0ff; border-radius: 16px; padding: 6px; }
+.contatore.grande .unita { color: var(--muted); min-width: 0; }
+.toast { bottom: auto; top: calc(env(safe-area-inset-top) + 14px); }

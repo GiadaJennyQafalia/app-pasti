@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.4.0";
+  const VERSIONE_APP = "0.5.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -55,12 +55,38 @@
     });
   }
 
+  /* Scheda veloce per scegliere una quantità: restituisce {qta, ricorda} oppure null */
+  function chiediQuantita({ titolo, testo = "", valore = 1, unita = "", passo = 1, ricorda = null, conferma = "Conferma" }) {
+    return new Promise(res => {
+      let fatto = false;
+      const chiudiScheda = apriScheda(`
+        <h3>${esc(titolo)}</h3>
+        ${testo ? `<p class="muted" style="margin:-4px 0 12px">${esc(testo)}</p>` : ""}
+        <div class="contatore grande"><button type="button" id="qMeno">−</button>
+          <input id="qVal" type="number" inputmode="decimal" min="0" value="${esc(valore)}"><span class="unita">${esc(unita)}</span>
+          <button type="button" id="qPiu">+</button></div>
+        ${ricorda !== null ? `<label class="spunta" style="margin-top:12px"><input type="checkbox" id="qRicorda" ${ricorda ? "checked" : ""}> Ricordala come quantità abituale</label>` : ""}
+        <div class="azioni"><button class="btn" id="qAnnulla">Annulla</button><button class="btn primario" id="qOk">${esc(conferma)}</button></div>`, (s, chiudi) => {
+        const inp = $("#qVal", s);
+        const val = () => Math.max(0, Number(String(inp.value).replace(",", ".")) || 0);
+        $("#qMeno", s).onclick = () => { inp.value = Math.max(0, val() - passo); };
+        $("#qPiu", s).onclick = () => { inp.value = val() + passo; };
+        $("#qAnnulla", s).onclick = () => { chiudi(); };
+        $("#qOk", s).onclick = () => { fatto = true; const r = { qta: val(), ricorda: !!($("#qRicorda", s) || {}).checked }; chiudi(); res(r); };
+        setTimeout(() => { inp.focus(); inp.select(); }, 60);
+      });
+      const oss = new MutationObserver(() => { if (!document.querySelector(".velo")) { oss.disconnect(); if (!fatto) res(null); } });
+      oss.observe(document.body, { childList: true });
+    });
+  }
+
   /* ---------- regole della dispensa ---------- */
   const haSoglia = p => p.soglia !== null && p.soglia !== undefined && p.soglia !== "";
   function sottoScorta(p) {
     if (p.modo === "livello") return (p.livello ?? 3) <= (haSoglia(p) ? Number(p.soglia) : 1);
     return haSoglia(p) && (Number(p.qta) || 0) <= Number(p.soglia);
   }
+  const inSpesa = p => sottoScorta(p) || !!p.inLista;
   function giorniAllaScadenza(p) {
     if (!p.scadenza) return null;
     const oggi = new Date(); oggi.setHours(0, 0, 0, 0);
@@ -126,7 +152,7 @@
       const testo = v ? esc(v) : ip ? `<span class="ipotesi">${esc(ip)}</span>` : `<span class="vuota">+</span>`;
       return `<div class="cella${iso === oggi ? " oggi" : ""}" data-giorno="${iso}" data-pasto="${pasto}">${testo}${nota ? `<span class="nota">${esc(nota)}</span>` : ""}</div>`;
     };
-    const nComprare = prodotti.filter(sottoScorta).length + extra.filter(x => !x.fatto).length;
+    const nComprare = prodotti.filter(inSpesa).length + extra.filter(x => !x.fatto).length;
     const nRifare = prep.filter(prepBassa).length;
     view.innerHTML = `
       <div class="sett-nav">
@@ -179,10 +205,10 @@
 
   /* ---------- DISPENSA ---------- */
   function renderDispensa() {
-    const conta = id => prodotti.filter(p => p.luogo === id).length;
+    const conta = id => tuttiGliElementi().filter(p => p.luogo === id).length;
     view.innerHTML = `
       <div class="chips" id="chips">
-        <button class="chip" data-v="tutti">Tutti<span class="n">${prodotti.length}</span></button>
+        <button class="chip" data-v="tutti">Tutti<span class="n">${tuttiGliElementi().length}</span></button>
         ${LUOGHI.map(l => `<button class="chip" data-v="${l.id}">${esc(l.nome)}<span class="n">${conta(l.id)}</span></button>`).join("")}
       </div>
       <input class="cerca" id="cerca" type="search" placeholder="Cerca un prodotto…" value="${esc(testoCerca)}" autocomplete="off">
@@ -195,21 +221,36 @@
     renderElenco();
   }
 
+  /* In dispensa si vedono sia i prodotti comprati sia le preparazioni fatte in casa */
+  function tuttiGliElementi() { return prodotti.concat(prep.map(x => Object.assign({ _prep: true }, x))); }
+  function ordina(a, b) {
+    const ga = giorniAllaScadenza(a), gb = giorniAllaScadenza(b);
+    if (ga !== null || gb !== null) {
+      if (ga === null) return 1;
+      if (gb === null) return -1;
+      if (ga !== gb) return ga - gb;
+    }
+    return (a.nome || "").localeCompare(b.nome || "", "it");
+  }
   function renderElenco() {
     const el = $("#elenco");
     if (!el) return;
     const q = testoCerca.trim().toLowerCase();
-    let lista = prodotti.filter(p => (filtroLuogo === "tutti" || p.luogo === filtroLuogo) && (!q || (p.nome || "").toLowerCase().includes(q)));
-    if (!prodotti.length) {
+    const tutti = tuttiGliElementi();
+    let lista = tutti.filter(p => (filtroLuogo === "tutti" || p.luogo === filtroLuogo) && (!q || (p.nome || "").toLowerCase().includes(q)));
+    if (!tutti.length) {
       el.innerHTML = `<div class="vuoto"><b>La dispensa è vuota</b>Premi + per aggiungere il primo prodotto.</div>`;
       return;
     }
     if (!lista.length) { el.innerHTML = `<div class="vuoto">Nessun prodotto qui.</div>`; return; }
-    lista.sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "it"));
+    lista.sort(ordina);
     const gruppi = filtroLuogo === "tutti" ? LUOGHI.map(l => [l, lista.filter(p => p.luogo === l.id)]).filter(([, ps]) => ps.length) : [[{ nome: nomeLuogo(filtroLuogo) }, lista]];
     el.innerHTML = gruppi.map(([l, ps]) => `
       <h2 class="gruppo">${esc(l.nome)}</h2>
-      <div class="lista">${ps.map(rigaProdotto).join("")}</div>`).join("");
+      <div class="lista">${ps.map(p => p._prep ? rigaPrep(p) : rigaProdotto(p)).join("")}</div>`).join("");
+    el.querySelectorAll("[data-apri-prep]").forEach(b => b.onclick = () => formPrep(prep.find(x => x.id === b.dataset.apriPrep)));
+    el.querySelectorAll("[data-ppiu]").forEach(b => b.onclick = () => cambiaPrep(b.dataset.ppiu, +1));
+    el.querySelectorAll("[data-pmeno]").forEach(b => b.onclick = () => cambiaPrep(b.dataset.pmeno, -1));
     el.querySelectorAll("[data-apri]").forEach(b => b.onclick = () => formProdotto(prodotti.find(p => p.id === b.dataset.apri)));
     el.querySelectorAll("[data-piu]").forEach(b => b.onclick = () => cambiaQta(b.dataset.piu, +1));
     el.querySelectorAll("[data-meno]").forEach(b => b.onclick = () => cambiaQta(b.dataset.meno, -1));
@@ -220,6 +261,7 @@
     const basso = sottoScorta(p);
     const sotto = [];
     if (basso) sotto.push(`<span class="tag warn">da comprare</span>`);
+    else if (p.inLista) sotto.push(`<span class="tag warn">in lista</span>`);
     const ts = tagScadenza(p); if (ts) sotto.push(ts);
     if (p.orto) sotto.push(`<span class="tag">orto</span>`);
     if (p.base) sotto.push(`<span class="tag">base</span>`);
@@ -231,6 +273,17 @@
     return `<div class="riga">
       <div class="info"><button class="apri" data-apri="${p.id}"><div class="nome">${esc(p.nome)}</div><div class="sotto">${sotto.join("")}</div></button></div>
       ${controllo}
+    </div>`;
+  }
+
+  function rigaPrep(x) {
+    const basso = prepBassa(x);
+    const sotto = [`<span class="tag casa">fatto in casa</span>`];
+    if (basso) sotto.push(`<span class="tag warn">da rifare</span>`);
+    const qf = quandoFatto(x); if (qf && !basso) sotto.push(`<span>${qf}</span>`);
+    return `<div class="riga">
+      <div class="info"><button class="apri" data-apri-prep="${x.id}"><div class="nome">${esc(x.nome)}</div><div class="sotto">${sotto.join("")}</div></button></div>
+      <div class="contatore"><button data-pmeno="${x.id}" aria-label="Meno">−</button><span class="val" style="min-width:52px">${fmtQta(x)}</span><button data-ppiu="${x.id}" aria-label="Più">+</button></div>
     </div>`;
   }
 
@@ -273,6 +326,7 @@
       <label class="spunta"><input type="checkbox" id="fOrto" ${d.orto ? "checked" : ""}> Dall'orto (portato dai genitori)</label>
       <label class="spunta"><input type="checkbox" id="fBase" ${d.base ? "checked" : ""}> Base da avere sempre in casa</label>
       <label class="campo"><span>Note</span><textarea id="fNote" rows="2">${esc(d.note)}</textarea></label>
+      ${nuovo ? "" : `<button class="btn" id="fLista" style="width:100%;margin-top:4px">${sottoScorta(d) ? "È già nella spesa (sotto soglia)" : d.inLista ? "Togli dalla lista della spesa" : "Aggiungi alla lista della spesa"}</button>`}
       <div class="azioni">
         ${nuovo ? `<button class="btn" id="fAnnulla">Annulla</button>` : `<button class="btn pericolo" id="fElimina">Elimina</button>`}
         <button class="btn primario" id="fSalva">Salva</button>
@@ -307,6 +361,10 @@
           else await store.collection("prodotti").doc(p.id).set(Object.assign({}, stripId(p), dati));
           chiudi();
         } catch (e) { errore(e); }
+      };
+      if (!nuovo) $("#fLista", s).onclick = async () => {
+        if (sottoScorta(d)) return;
+        try { await store.collection("prodotti").doc(p.id).update({ inLista: !d.inLista }); toast(d.inLista ? "Tolto dalla spesa" : "Aggiunto alla spesa"); chiudi(); } catch (e) { errore(e); }
       };
       if (nuovo) $("#fAnnulla", s).onclick = chiudi;
       else $("#fElimina", s).onclick = async () => {
@@ -369,13 +427,11 @@
   /* "Rifatto": torna alla quantità che fai di solito (se l'hai indicata) e segna la data */
   async function rifatto(id) {
     const x = prep.find(p => p.id === id); if (!x) return;
-    const patch = { fatto: oggiISO() };
-    if (x.resa) patch.qta = (Number(x.qta) || 0) + Number(x.resa);
-    try {
-      await store.collection("preparazioni").doc(id).update(patch);
-      toast(x.resa ? `${x.nome}: ora ${fmtQta(Object.assign({}, x, patch))}` : `${x.nome}: aggiorna la quantità`);
-      if (!x.resa) formPrep(Object.assign({}, x, patch));
-    } catch (e) { errore(e); }
+    const r = await chiediQuantita({ titolo: `${x.nome}: rifatto`, testo: "Quanta ne hai fatta?", valore: x.resa || "", unita: (x.unita || "").trim().toLowerCase() === "g" ? "g" : (x.unita || ""), passo: passoPrep(x), ricorda: !x.resa, conferma: "Aggiungi" });
+    if (!r) return;
+    const patch = { fatto: oggiISO(), qta: (Number(x.qta) || 0) + r.qta };
+    if (r.ricorda && r.qta) patch.resa = r.qta;
+    try { await store.collection("preparazioni").doc(id).update(patch); toast(`${x.nome}: ora ${fmtQta(Object.assign({}, x, patch))}`); } catch (e) { errore(e); }
   }
 
   function formPrep(x, modello) {
@@ -422,9 +478,10 @@
       if (nuovo) $("#pAnnulla", s).onclick = chiudi;
       else {
         $("#pRifatto", s).onclick = async () => {
-          const dati = leggi(); dati.fatto = oggiISO();
-          if (dati.resa) dati.qta = (Number(dati.qta) || 0) + Number(dati.resa);
-          try { if (await salva(dati)) { chiudi(); toast(`${dati.nome}: ${fmtQta(dati)}`); } } catch (e) { errore(e); }
+          const dati = leggi();
+          try { if (!(await salva(dati))) return; } catch (e) { return errore(e); }
+          chiudi();
+          setTimeout(() => rifatto(x.id), 80);
         };
         $("#pElimina", s).onclick = async () => {
           if (!confirm(`Eliminare "${x.nome}"?`)) return;
@@ -436,7 +493,7 @@
 
   /* ---------- DA COMPRARE ---------- */
   function renderSpesa() {
-    const bassi = prodotti.filter(sottoScorta).sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "it"));
+    const bassi = prodotti.filter(inSpesa).sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "it"));
     const daRifare = prep.filter(prepBassa).sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "it"));
     const aMano = extra.slice().sort((a, b) => (a.fatto === b.fatto ? (a.creato || "").localeCompare(b.creato || "") : a.fatto ? 1 : -1));
     view.innerHTML = `
@@ -450,7 +507,7 @@
           <button class="btn piccolo" data-rifatto="${x.id}">Rifatto</button></div>`).join("")}</div>` : ""}
       ${bassi.length ? `<h2 class="gruppo">Dalla dispensa</h2><div class="lista">${bassi.map(p => `
         <div class="riga"><div class="info"><div class="nome">${esc(p.nome)}</div>
-          <div class="sotto"><span>${esc(nomeLuogo(p.luogo))}</span><span>${p.modo === "livello" ? LIVELLI[p.livello ?? 0] : `ne restano ${Number(p.qta) || 0}`}</span></div></div>
+          <div class="sotto"><span>${esc(nomeLuogo(p.luogo))}</span><span>· ${p.modo === "livello" ? LIVELLI[p.livello ?? 0] : `ne restano ${Number(p.qta) || 0}`}</span></div></div>
           <button class="btn piccolo" data-preso="${p.id}">Preso</button></div>`).join("")}</div>` : ""}
       ${aMano.length ? `<h2 class="gruppo">Aggiunti a mano</h2><div class="lista">${aMano.map(x => `
         <label class="riga"><input type="checkbox" data-extra="${x.id}" ${x.fatto ? "checked" : ""} style="width:20px;height:20px;accent-color:var(--acc)">
@@ -474,7 +531,14 @@
   /* "Preso": una confezione in più, oppure livello di nuovo pieno */
   async function preso(id) {
     const p = prodotti.find(x => x.id === id); if (!p) return;
-    const patch = p.modo === "livello" ? { livello: 3 } : { qta: (Number(p.qta) || 0) + 1 };
+    let patch;
+    if (p.modo === "livello") patch = { livello: 3 };
+    else {
+      const r = await chiediQuantita({ titolo: p.nome, testo: "Quante confezioni hai comprato?", valore: 1, unita: p.unita || "conf.", conferma: "Aggiungi" });
+      if (!r) return;
+      patch = { qta: (Number(p.qta) || 0) + r.qta };
+    }
+    patch.inLista = false;
     patch.aggiornato = new Date().toISOString();
     try { await store.collection("prodotti").doc(id).update(patch); toast(`${p.nome} aggiornato`); } catch (e) { errore(e); }
   }
@@ -631,7 +695,8 @@
   function renderElencoSicuro() { if ($("#elenco")) renderElenco(); }
   function renderChipsConteggi() {
     document.querySelectorAll("#chips .chip").forEach(c => {
-      const n = c.dataset.v === "tutti" ? prodotti.length : prodotti.filter(p => p.luogo === c.dataset.v).length;
+      const tutti = tuttiGliElementi();
+      const n = c.dataset.v === "tutti" ? tutti.length : tutti.filter(p => p.luogo === c.dataset.v).length;
       const sp = c.querySelector(".n"); if (sp) sp.textContent = n;
     });
   }
