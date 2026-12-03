@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.8.0";
+  const VERSIONE_APP = "0.9.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -21,7 +21,8 @@
   let sb = null, store = null, utente = null, casa = null;
   let prodotti = [], extra = [], prep = [], pasti = {}, prom = [], scheletri = [], varianti = [];
   let scheletroAperto = null;
-  let config = {};
+  let config = {}, routine = {};
+  let vistaPasti = "principali";
   let lunediVisto = null;
   let vista = "settimana", filtroLuogo = "tutti", testoCerca = "";
 
@@ -159,6 +160,14 @@
       const testo = v ? esc(v) + (ric ? `<span class="nota">🍽 G${ric.pG} F${ric.pF}${ric.extraG || ric.extraF ? ` · +${(ric.extraG || 0) + (ric.extraF || 0)} avanzi` : ""}</span>` : "") : ip ? `<span class="ipotesi">${esc(ip)}</span>` : `<span class="vuota">+</span>`;
       return `<div class="cella${iso === oggi ? " oggi" : ""}" data-giorno="${iso}" data-pasto="${pasto}">${testo}${nota ? `<span class="nota">${esc(nota)}</span>` : ""}</div>`;
     };
+    const cellaFissa = (iso, slot) => {
+      const { voci, daRoutine } = vociDelGiorno(iso, slot);
+      const riga = (chi, l) => l.length ? `<span class="chi">${chi}</span> ${esc(l.map(testoVoce).join(", "))}` : "";
+      const g = riga("G", voci.G || []), f = riga("F", voci.F || []);
+      const testo = daRoutine && (g || f) ? `<span class="ipotesi">🔁 routine</span>` : g || f ? `<span>${[g, f].filter(Boolean).join("<br>")}</span>` : `<span class="vuota">+</span>`;
+      return `<div class="cella fissa${iso === oggi ? " oggi" : ""}" data-giorno="${iso}" data-slot="${slot}">${testo}</div>`;
+    };
+    const principali = vistaPasti === "principali";
     const nComprare = prodotti.filter(inSpesa).length + extra.filter(x => !x.fatto).length;
     const nRifare = prep.filter(prepBassa).length;
     view.innerHTML = `
@@ -167,11 +176,13 @@
         <b>${fmt(lunediVisto)} – ${fmt(fine)}</b>
         <button id="sDopo" aria-label="Settimana dopo">›</button>
       </div>
+      <div class="interruttore" id="sVista"><button data-v="principali">Pranzo · Cena</button><button data-v="fissi">Colazione · Snack</button></div>
       <div class="tabella">
-        <div class="th"></div><div class="th">Pranzo</div><div class="th">Cena</div>
+        <div class="th"></div>${principali ? `<div class="th">Pranzo</div><div class="th">Cena</div>` : `<div class="th">Colazione</div><div class="th">Snack</div>`}
         ${giorni.map((d, i) => { const iso = isoData(d); return `
-          <div class="giorno${iso === oggi ? " oggi" : ""}">${GIORNI[i]}<small>${d.getDate()}</small></div>${cella(iso, "pranzo")}${cella(iso, "cena")}`; }).join("")}
+          <div class="giorno${iso === oggi ? " oggi" : ""}">${GIORNI[i]}<small>${d.getDate()}</small></div>${principali ? cella(iso, "pranzo") + cella(iso, "cena") : cellaFissa(iso, "colazione") + cellaFissa(iso, "snack")}`; }).join("")}
       </div>
+      ${principali ? "" : `<p class="muted small" style="margin:8px 6px 0">🔁 = la routine che si ripete. Tocca una cella per vederla, cambiarla solo quel giorno o modificare la routine.</p>`}
       ${lunediVisto.getTime() !== lunediDi(new Date()).getTime() ? `<div class="azioni"><button class="btn" id="sOggi">Torna a questa settimana</button></div>` : ""}
       <div class="riepilogo">
         <button id="rSpesa"><b>${nComprare}</b>da comprare</button>
@@ -182,7 +193,92 @@
     const so = $("#sOggi"); if (so) so.onclick = () => { lunediVisto = null; renderSettimana(); };
     $("#rSpesa").onclick = () => vai("spesa");
     $("#rPrep").onclick = () => { filtroLuogo = "casa"; vai("dispensa"); };
-    view.querySelectorAll(".cella").forEach(c => c.onclick = () => formPasto(c.dataset.giorno, c.dataset.pasto));
+    view.querySelectorAll(".cella:not(.fissa)").forEach(c => c.onclick = () => formPasto(c.dataset.giorno, c.dataset.pasto));
+    view.querySelectorAll(".cella.fissa").forEach(c => c.onclick = () => formFisso(c.dataset.giorno, c.dataset.slot));
+    scelta($("#sVista"), vistaPasti, v => { vistaPasti = v; renderSettimana(); });
+  }
+
+  /* ---------- COLAZIONE E SNACK (con routine ripetitiva) ---------- */
+  const NOMI_SLOT = { colazione: "Colazione", snack: "Snack" };
+  const GIORNI_ROUTINE = { tutti: "Tutti i giorni", lunsab: "Lun–Sab", lunven: "Lun–Ven" };
+  function routineValeIl(iso, slot) {
+    const r = routine[slot]; if (!r) return false;
+    const g = new Date(iso + "T12:00:00").getDay(); // 0 = domenica
+    if (r.giorni === "lunven") return g >= 1 && g <= 5;
+    if (r.giorni === "lunsab") return g >= 1;
+    return true;
+  }
+  function vociDelGiorno(iso, slot) {
+    const dDay = (pasti[iso] || {})[slot];
+    if (dDay) return { voci: dDay, daRoutine: false };
+    if (routineValeIl(iso, slot)) return { voci: { G: routine[slot].G || [], F: routine[slot].F || [] }, daRoutine: true };
+    return { voci: { G: [], F: [] }, daRoutine: false };
+  }
+  function testoVoce(x) {
+    const v = x.varId ? varianti.find(y => y.id === x.varId) : null;
+    const nome = v ? v.nome : x.testo;
+    return x.qta ? `${x.qta} ${nome}` : nome;
+  }
+
+  function formFisso(iso, slot) {
+    const d = new Date(iso + "T12:00:00");
+    const { voci, daRoutine } = vociDelGiorno(iso, slot);
+    const lav = { G: JSON.parse(JSON.stringify(voci.G || [])), F: JSON.parse(JSON.stringify(voci.F || [])) };
+    const haOverride = !!(pasti[iso] || {})[slot];
+    const r = routine[slot] || {};
+    apriScheda(`
+      <h3 style="text-transform:none">${NOMI_SLOT[slot]} · ${esc(d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" }))}</h3>
+      ${daRoutine ? `<p class="muted small" style="margin:-6px 0 10px">Questa è la tua routine (${esc(GIORNI_ROUTINE[r.giorni || "tutti"])}).</p>` : ""}
+      ${["G", "F"].map(chi => `
+        <div class="persona">
+          <b>${chi === "G" ? "Giada" : "Francesco"}</b>
+          <div id="lista${chi}"></div>
+          <div class="due" style="grid-template-columns:70px 1fr auto;margin-top:6px">
+            <input id="q${chi}" placeholder="q.tà" autocomplete="off">
+            <input id="t${chi}" placeholder="es. yogurt alla frutta" autocomplete="off">
+            <button type="button" class="btn piccolo primario" data-agg="${chi}">+</button>
+          </div>
+          ${varianti.length ? `<button type="button" class="btn piccolo" data-ric="${chi}" style="margin-top:6px">+ da ricetta (es. muffin)</button>` : ""}
+        </div>`).join("")}
+      <div class="campo" style="margin-top:12px"><span>Ripeti come routine</span>
+        <div class="scelta" id="fGiorni">${Object.entries(GIORNI_ROUTINE).map(([k, n]) => `<button type="button" data-v="${k}">${n}</button>`).join("")}</div></div>
+      <button class="btn primario" id="fRoutine" style="width:100%">Salva come routine</button>
+      <div class="azioni">
+        <button class="btn" id="fGiorno">Solo per questo giorno</button>
+        ${haOverride ? `<button class="btn" id="fTorna">Torna alla routine</button>` : ""}
+      </div>`, (s, chiudi) => {
+      let giorni = r.giorni || (slot === "colazione" ? "lunsab" : "tutti");
+      scelta($("#fGiorni", s), giorni, v => giorni = v);
+      const disegna = chi => {
+        $("#lista" + chi, s).innerHTML = lav[chi].length ? lav[chi].map((x, i) => `<div class="voce"><span>${esc(testoVoce(x))}</span><button type="button" data-via="${chi}|${i}" aria-label="Togli">✕</button></div>`).join("") : `<p class="muted small" style="margin:4px 0">Niente</p>`;
+        s.querySelectorAll(`[data-via^="${chi}|"]`).forEach(b => b.onclick = () => { lav[chi].splice(Number(b.dataset.via.split("|")[1]), 1); disegna(chi); });
+      };
+      disegna("G"); disegna("F");
+      s.querySelectorAll("[data-agg]").forEach(b => b.onclick = () => {
+        const chi = b.dataset.agg, t = $("#t" + chi, s).value.trim(); if (!t) return;
+        lav[chi].push({ testo: t, qta: $("#q" + chi, s).value.trim() });
+        $("#t" + chi, s).value = ""; $("#q" + chi, s).value = ""; disegna(chi);
+      });
+      s.querySelectorAll("[data-ric]").forEach(b => b.onclick = () => {
+        const chi = b.dataset.ric;
+        const opz = varianti.slice().sort((a, b2) => (a.nome || "").localeCompare(b2.nome || "", "it"));
+        const box = document.createElement("div");
+        box.className = "lista mini-scelta";
+        box.innerHTML = opz.map(v => `<button type="button" class="riga apri" data-v="${v.id}">${esc(v.nome)}</button>`).join("");
+        b.replaceWith(box);
+        box.querySelectorAll("[data-v]").forEach(x => x.onclick = () => { lav[chi].push({ varId: x.dataset.v, qta: "1" }); box.remove(); disegna(chi); });
+      });
+      $("#fRoutine", s).onclick = async () => {
+        try {
+          const dati = Object.assign({}, routine); dati[slot] = { G: lav.G, F: lav.F, giorni };
+          await store.collection("config").doc("routine").set(dati);
+          if (haOverride) { const p2 = {}; p2[slot] = null; await store.collection("pasti").doc(iso).update(p2); }
+          chiudi(); toast("Routine salvata");
+        } catch (e) { errore(e); }
+      };
+      $("#fGiorno", s).onclick = async () => { try { const p2 = {}; p2[slot] = { G: lav.G, F: lav.F }; await store.collection("pasti").doc(iso).update(p2); chiudi(); } catch (e) { errore(e); } };
+      const ft = $("#fTorna", s); if (ft) ft.onclick = async () => { try { const p2 = {}; p2[slot] = null; await store.collection("pasti").doc(iso).update(p2); chiudi(); } catch (e) { errore(e); } };
+    });
   }
 
   function formPasto(iso, pasto, forzaTesto = false) {
@@ -1226,7 +1322,7 @@
     store = window.APStore.creaStore(sb, casa);
     $("#tabs").hidden = false; $("#btnImpostazioni").hidden = false;
     store.collection("prodotti").onSnapshot(r => { prodotti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
-    store.collection("config").onSnapshot(r => { config = {}; r.docs.forEach(d => { if (d.id === "porzioni") config = d.data(); }); }, errore);
+    store.collection("config").onSnapshot(r => { config = {}; routine = {}; r.docs.forEach(d => { if (d.id === "porzioni") config = d.data(); if (d.id === "routine") routine = d.data(); }); aggiornaVista(); }, errore);
     store.collection("scheletri").onSnapshot(r => { scheletri = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("varianti").onSnapshot(r => { varianti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("promemoria").onSnapshot(r => { prom = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
