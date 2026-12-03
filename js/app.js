@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.2.0";
+  const VERSIONE_APP = "0.3.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -19,8 +19,9 @@
   const view = $("#view");
 
   let sb = null, store = null, utente = null, casa = null;
-  let prodotti = [], extra = [], prep = [];
-  let vista = "dispensa", filtroLuogo = "tutti", testoCerca = "";
+  let prodotti = [], extra = [], prep = [], pasti = {};
+  let lunediVisto = null;
+  let vista = "settimana", filtroLuogo = "tutti", testoCerca = "";
 
   /* ---------- piccoli aiuti ---------- */
   function toast(msg) {
@@ -82,6 +83,7 @@
     render();
   }
   function render() {
+    if (vista === "settimana") { $("#fab").hidden = true; return renderSettimana(); }
     const fab = $("#fab");
     fab.hidden = !(vista === "dispensa" || vista === "preparazioni");
     if (vista === "dispensa") renderDispensa();
@@ -91,6 +93,88 @@
   }
   function renderInArrivo(titolo, testo) {
     view.innerHTML = `<div class="vuoto"><b>${esc(titolo)}</b>${esc(testo)}<br><br><span class="small">Arriva nel prossimo passo.</span></div>`;
+  }
+
+  /* ---------- SETTIMANA (home) ---------- */
+  const GIORNI = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"];
+  const isoData = d => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  function lunediDi(d) { const x = new Date(d); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+  const piuGiorni = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+
+  /* Cosa mostrare se la cella è vuota: il pranzo è l'avanzo della cena prima, il sabato sera c'è la pizza */
+  function ipotesi(dataISO, pasto) {
+    const d = new Date(dataISO + "T12:00:00");
+    if (pasto === "cena" && d.getDay() === 6) return "Pizza";
+    if (pasto === "pranzo") {
+      const ieri = isoData(piuGiorni(d, -1));
+      const c = (pasti[ieri] || {}).cena || (new Date(ieri + "T12:00:00").getDay() === 6 ? "Pizza" : "");
+      if (c) return "avanzo: " + c;
+    }
+    return "";
+  }
+
+  function renderSettimana() {
+    if (!lunediVisto) lunediVisto = lunediDi(new Date());
+    const oggi = isoData(new Date());
+    const fine = piuGiorni(lunediVisto, 6);
+    const fmt = d => d.toLocaleDateString("it-IT", { day: "numeric", month: "short" });
+    const giorni = [...Array(7)].map((_, i) => piuGiorni(lunediVisto, i));
+    const cella = (iso, pasto) => {
+      const v = (pasti[iso] || {})[pasto] || "";
+      const nota = (pasti[iso] || {})["nota_" + pasto] || "";
+      const ip = ipotesi(iso, pasto);
+      const testo = v ? esc(v) : ip ? `<span class="ipotesi">${esc(ip)}</span>` : `<span class="vuota">+</span>`;
+      return `<div class="cella${iso === oggi ? " oggi" : ""}" data-giorno="${iso}" data-pasto="${pasto}">${testo}${nota ? `<span class="nota">${esc(nota)}</span>` : ""}</div>`;
+    };
+    const nComprare = prodotti.filter(sottoScorta).length + extra.filter(x => !x.fatto).length;
+    const nRifare = prep.filter(prepBassa).length;
+    view.innerHTML = `
+      <div class="sett-nav">
+        <button id="sPrima" aria-label="Settimana prima">‹</button>
+        <b>${fmt(lunediVisto)} – ${fmt(fine)}</b>
+        <button id="sDopo" aria-label="Settimana dopo">›</button>
+      </div>
+      <div class="tabella">
+        <div class="th"></div><div class="th">Pranzo</div><div class="th">Cena</div>
+        ${giorni.map((d, i) => { const iso = isoData(d); return `
+          <div class="giorno${iso === oggi ? " oggi" : ""}">${GIORNI[i]}<small>${d.getDate()}</small></div>${cella(iso, "pranzo")}${cella(iso, "cena")}`; }).join("")}
+      </div>
+      ${lunediVisto.getTime() !== lunediDi(new Date()).getTime() ? `<div class="azioni"><button class="btn" id="sOggi">Torna a questa settimana</button></div>` : ""}
+      <div class="riepilogo">
+        <button id="rSpesa"><b>${nComprare}</b>da comprare</button>
+        <button id="rPrep"><b>${nRifare}</b>da rifare in casa</button>
+      </div>`;
+    $("#sPrima").onclick = () => { lunediVisto = piuGiorni(lunediVisto, -7); renderSettimana(); };
+    $("#sDopo").onclick = () => { lunediVisto = piuGiorni(lunediVisto, 7); renderSettimana(); };
+    const so = $("#sOggi"); if (so) so.onclick = () => { lunediVisto = null; renderSettimana(); };
+    $("#rSpesa").onclick = () => vai("spesa");
+    $("#rPrep").onclick = () => vai("preparazioni");
+    view.querySelectorAll(".cella").forEach(c => c.onclick = () => formPasto(c.dataset.giorno, c.dataset.pasto));
+  }
+
+  function formPasto(iso, pasto) {
+    const d = new Date(iso + "T12:00:00");
+    const titolo = `${pasto === "pranzo" ? "Pranzo" : "Cena"} · ${d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" })}`;
+    const att = pasti[iso] || {};
+    const ip = ipotesi(iso, pasto);
+    apriScheda(`
+      <h3 style="text-transform:none">${esc(titolo)}</h3>
+      <label class="campo"><span>Piatto</span><input id="mPiatto" value="${esc(att[pasto] || "")}" placeholder="${esc(ip || "es. Pasta zucca e ceci")}" autocomplete="off"></label>
+      <label class="campo"><span>Nota (facoltativa)</span><input id="mNota" value="${esc(att["nota_" + pasto] || "")}" placeholder="es. porzione extra per domani" autocomplete="off"></label>
+      ${ip ? `<p class="muted small" style="margin:-4px 0 8px">Se lo lasci vuoto vale: ${esc(ip)}</p>` : ""}
+      <div class="azioni">
+        <button class="btn" id="mSvuota">Svuota</button>
+        <button class="btn primario" id="mSalva">Salva</button>
+      </div>`, (s, chiudi) => {
+      setTimeout(() => $("#mPiatto", s).focus(), 50);
+      const salva = async (piatto, nota) => {
+        const patch = {}; patch[pasto] = piatto; patch["nota_" + pasto] = nota;
+        try { await store.collection("pasti").doc(iso).update(patch); chiudi(); } catch (e) { errore(e); }
+      };
+      $("#mSalva", s).onclick = () => salva($("#mPiatto", s).value.trim(), $("#mNota", s).value.trim());
+      $("#mPiatto", s).onkeydown = e => { if (e.key === "Enter") $("#mSalva", s).click(); };
+      $("#mSvuota", s).onclick = () => salva("", "");
+    });
   }
 
   /* ---------- DISPENSA ---------- */
@@ -419,7 +503,7 @@
   async function esporta() {
     try {
       const out = { app: "app-pasti", versione: VERSIONE_APP, esportato: new Date().toISOString(), dati: {} };
-      for (const c of ["prodotti", "spesa_extra", "preparazioni"]) {
+      for (const c of ["pasti", "prodotti", "spesa_extra", "preparazioni"]) {
         const r = await store.collection(c).get();
         out.dati[c] = r.docs.map(d => Object.assign({ id: d.id }, d.data()));
       }
@@ -528,6 +612,7 @@
     store = window.APStore.creaStore(sb, casa);
     $("#tabs").hidden = false; $("#btnImpostazioni").hidden = false;
     store.collection("prodotti").onSnapshot(r => { prodotti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
+    store.collection("pasti").onSnapshot(r => { pasti = {}; r.docs.forEach(d => pasti[d.id] = d.data()); aggiornaVista(); }, errore);
     store.collection("preparazioni").onSnapshot(r => { prep = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("spesa_extra").onSnapshot(r => { extra = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") store.ricarica(); });
