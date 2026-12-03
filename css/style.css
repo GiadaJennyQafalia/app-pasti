@@ -128,6 +128,9 @@ h2.gruppo { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; 
 .tabella .cella { border-left: 1px solid var(--line); cursor: pointer; line-height: 1.25; overflow-wrap: anywhere; }
 .tabella .cella:active { background: var(--acc-soft); }
 .tabella .cella .ipotesi { color: var(--muted); font-style: italic; }
+.tabella .cella .riga-fissa { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.25; margin-bottom: 3px; }
+.tabella .cella .da-routine { color: var(--muted); }
+.tabella .cella .icona-rip { display: inline-block; margin-top: 2px; font-size: 12px; font-weight: 700; color: var(--viola, #7b5cff); }
 .tabella .cella .vuota { color: var(--muted); opacity: .45; }
 .tabella .oggi { background: var(--acc-soft); }
 .tabella .cella .nota { display: block; font-size: .74rem; color: var(--muted); margin-top: 2px; }

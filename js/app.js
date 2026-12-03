@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.9.0";
+  const VERSIONE_APP = "0.9.1";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -162,9 +162,9 @@
     };
     const cellaFissa = (iso, slot) => {
       const { voci, daRoutine } = vociDelGiorno(iso, slot);
-      const riga = (chi, l) => l.length ? `<span class="chi">${chi}</span> ${esc(l.map(testoVoce).join(", "))}` : "";
+      const riga = (chi, l) => l.length ? `<span class="riga-fissa"><span class="chi">${chi}</span> ${esc(l.map(nomeBreve).join(" · "))}</span>` : "";
       const g = riga("G", voci.G || []), f = riga("F", voci.F || []);
-      const testo = daRoutine && (g || f) ? `<span class="ipotesi">🔁 routine</span>` : g || f ? `<span>${[g, f].filter(Boolean).join("<br>")}</span>` : `<span class="vuota">+</span>`;
+      const testo = g || f ? `<span class="${daRoutine ? "da-routine" : ""}">${g}${f}${daRoutine ? `<span class="icona-rip" aria-label="si ripete">↻</span>` : ""}</span>` : `<span class="vuota">+</span>`;
       return `<div class="cella fissa${iso === oggi ? " oggi" : ""}" data-giorno="${iso}" data-slot="${slot}">${testo}</div>`;
     };
     const principali = vistaPasti === "principali";
@@ -182,7 +182,7 @@
         ${giorni.map((d, i) => { const iso = isoData(d); return `
           <div class="giorno${iso === oggi ? " oggi" : ""}">${GIORNI[i]}<small>${d.getDate()}</small></div>${principali ? cella(iso, "pranzo") + cella(iso, "cena") : cellaFissa(iso, "colazione") + cellaFissa(iso, "snack")}`; }).join("")}
       </div>
-      ${principali ? "" : `<p class="muted small" style="margin:8px 6px 0">🔁 = la routine che si ripete. Tocca una cella per vederla, cambiarla solo quel giorno o modificare la routine.</p>`}
+      ${principali ? "" : `<p class="muted small" style="margin:8px 6px 0">↻ = si ripete ogni settimana. Tocca una cella per cambiarla solo quel giorno o modificare quella che si ripete.</p>`}
       ${lunediVisto.getTime() !== lunediDi(new Date()).getTime() ? `<div class="azioni"><button class="btn" id="sOggi">Torna a questa settimana</button></div>` : ""}
       <div class="riepilogo">
         <button id="rSpesa"><b>${nComprare}</b>da comprare</button>
@@ -213,6 +213,12 @@
     if (dDay) return { voci: dDay, daRoutine: false };
     if (routineValeIl(iso, slot)) return { voci: { G: routine[slot].G || [], F: routine[slot].F || [] }, daRoutine: true };
     return { voci: { G: [], F: [] }, daRoutine: false };
+  }
+  /* Nome corto per la cella: senza quantità, con la maiuscola */
+  function nomeBreve(x) {
+    const v = x.varId ? varianti.find(y => y.id === x.varId) : null;
+    const n = String((v ? v.nome : x.testo) || "").trim();
+    return n.charAt(0).toUpperCase() + n.slice(1);
   }
   function testoVoce(x) {
     const v = x.varId ? varianti.find(y => y.id === x.varId) : null;
