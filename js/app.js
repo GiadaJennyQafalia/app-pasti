@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.1.1";
+  const VERSIONE_APP = "0.2.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -19,7 +19,7 @@
   const view = $("#view");
 
   let sb = null, store = null, utente = null, casa = null;
-  let prodotti = [], extra = [];
+  let prodotti = [], extra = [], prep = [];
   let vista = "dispensa", filtroLuogo = "tutti", testoCerca = "";
 
   /* ---------- piccoli aiuti ---------- */
@@ -36,7 +36,7 @@
     velo.className = "velo";
     velo.innerHTML = `<div class="scheda" role="dialog" aria-modal="true">${html}</div>`;
     velo.addEventListener("click", e => { if (e.target === velo) chiudi(); });
-    function chiudi() { velo.remove(); }
+    function chiudi() { velo.remove(); aggiornaVista(); }
     document.body.appendChild(velo);
     onReady && onReady(velo.firstElementChild, chiudi);
     return chiudi;
@@ -83,10 +83,10 @@
   }
   function render() {
     const fab = $("#fab");
-    fab.hidden = vista !== "dispensa";
+    fab.hidden = !(vista === "dispensa" || vista === "preparazioni");
     if (vista === "dispensa") renderDispensa();
     else if (vista === "spesa") renderSpesa();
-    else if (vista === "preparazioni") renderInArrivo("Preparazioni di casa", "Pane, cereali cotti, seitan, legumi, verdure, pesto e muffin, con l'avviso \"rifare\" sotto la soglia che scegli tu.");
+    else if (vista === "preparazioni") renderPreparazioni();
     else if (vista === "promemoria") renderInArrivo("Promemoria", "Scongela, marina, ammollo e cuoci, con le notifiche a tutti e due.");
   }
   function renderInArrivo(titolo, testo) {
@@ -233,15 +233,137 @@
   }
   const stripId = o => { const c = Object.assign({}, o); delete c.id; return c; };
 
+  /* ---------- PREPARAZIONI DI CASA ---------- */
+  const MODELLI_PREP = [
+    { nome: "Pane", unita: "pagnotte", resa: 1, luogo: "dispensa" },
+    { nome: "Cereali cotti", unita: "g", resa: 750, luogo: "frigo" },
+    { nome: "Seitan", unita: "porzioni", resa: null, luogo: "freezer" },
+    { nome: "Legumi cotti", unita: "sacchetti", resa: null, luogo: "freezer" },
+    { nome: "Verdure cotte", unita: "sacchetti", resa: null, luogo: "freezer" },
+    { nome: "Pesto", unita: "vasetti", resa: null, luogo: "freezer" },
+    { nome: "Muffin fit", unita: "pezzi", resa: null, luogo: "frigo" }
+  ];
+  const passoPrep = x => (x.unita || "").trim().toLowerCase() === "g" ? 50 : 1;
+  const fmtQta = x => `${Number(x.qta) || 0}${(x.unita || "").trim().toLowerCase() === "g" ? " g" : x.unita ? " " + esc(x.unita) : ""}`;
+  const prepBassa = x => haSoglia(x) && (Number(x.qta) || 0) <= Number(x.soglia);
+  function quandoFatto(x) {
+    if (!x.fatto) return "";
+    const oggi = new Date(); oggi.setHours(0, 0, 0, 0);
+    const g = Math.round((oggi - new Date(x.fatto + "T00:00:00")) / 86400000);
+    return g <= 0 ? "fatto oggi" : g === 1 ? "fatto ieri" : `fatto ${g} giorni fa`;
+  }
+  const oggiISO = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+
+  function renderPreparazioni() {
+    const mancanti = MODELLI_PREP.filter(m => !prep.some(x => (x.nome || "").toLowerCase() === m.nome.toLowerCase()));
+    const lista = prep.slice().sort((a, b) => (prepBassa(b) - prepBassa(a)) || (a.nome || "").localeCompare(b.nome || "", "it"));
+    view.innerHTML = `
+      ${lista.length ? `<div class="lista">${lista.map(x => {
+        const basso = prepBassa(x);
+        const sotto = [];
+        if (basso) sotto.push(`<span class="tag warn">da rifare</span>`);
+        sotto.push(`<span>${esc(nomeLuogo(x.luogo))}</span>`);
+        const qf = quandoFatto(x); if (qf) sotto.push(`<span>${qf}</span>`);
+        return `<div class="riga">
+          <div class="info"><button class="apri" data-apri-prep="${x.id}"><div class="nome">${esc(x.nome)}</div><div class="sotto">${sotto.join("")}</div></button></div>
+          <div class="contatore"><button data-pmeno="${x.id}" aria-label="Meno">−</button><span class="val" style="min-width:52px">${fmtQta(x)}</span><button data-ppiu="${x.id}" aria-label="Più">+</button></div>
+        </div>`;
+      }).join("")}</div>` : `<div class="vuoto"><b>Nessuna preparazione</b>Aggiungi quelle che fai in casa: avrai l'avviso "da rifare" quando scendono sotto la soglia.</div>`}
+      ${mancanti.length ? `<h2 class="gruppo">Aggiungi al volo</h2><div class="chips" style="flex-wrap:wrap">${mancanti.map(m => `<button class="chip" data-modello="${esc(m.nome)}">+ ${esc(m.nome)}</button>`).join("")}</div>` : ""}`;
+    view.querySelectorAll("[data-apri-prep]").forEach(b => b.onclick = () => formPrep(prep.find(x => x.id === b.dataset.apriPrep)));
+    view.querySelectorAll("[data-ppiu]").forEach(b => b.onclick = () => cambiaPrep(b.dataset.ppiu, +1));
+    view.querySelectorAll("[data-pmeno]").forEach(b => b.onclick = () => cambiaPrep(b.dataset.pmeno, -1));
+    view.querySelectorAll("[data-modello]").forEach(b => b.onclick = () => formPrep(null, MODELLI_PREP.find(m => m.nome === b.dataset.modello)));
+  }
+
+  async function cambiaPrep(id, verso) {
+    const x = prep.find(p => p.id === id); if (!x) return;
+    const qta = Math.max(0, (Number(x.qta) || 0) + verso * passoPrep(x));
+    try { await store.collection("preparazioni").doc(id).update({ qta }); } catch (e) { errore(e); }
+  }
+
+  /* "Rifatto": torna alla quantità che fai di solito (se l'hai indicata) e segna la data */
+  async function rifatto(id) {
+    const x = prep.find(p => p.id === id); if (!x) return;
+    const patch = { fatto: oggiISO() };
+    if (x.resa) patch.qta = (Number(x.qta) || 0) + Number(x.resa);
+    try {
+      await store.collection("preparazioni").doc(id).update(patch);
+      toast(x.resa ? `${x.nome}: ora ${fmtQta(Object.assign({}, x, patch))}` : `${x.nome}: aggiorna la quantità`);
+      if (!x.resa) formPrep(Object.assign({}, x, patch));
+    } catch (e) { errore(e); }
+  }
+
+  function formPrep(x, modello) {
+    const nuovo = !x;
+    const d = Object.assign({ nome: "", luogo: "freezer", unita: "porzioni", qta: 0, resa: null, soglia: null, fatto: null, note: "" }, modello || {}, x || {});
+    apriScheda(`
+      <h3>${nuovo ? "Nuova preparazione" : esc(d.nome)}</h3>
+      <label class="campo"><span>Nome</span><input id="pNome" value="${esc(d.nome)}" placeholder="es. Seitan" autocomplete="off"></label>
+      <div class="campo"><span>Dove la tieni</span><div class="scelta" id="pLuogo">${LUOGHI.map(l => `<button type="button" data-v="${l.id}">${esc(l.nome)}</button>`).join("")}</div></div>
+      <div class="due">
+        <label class="campo"><span>Quanta ne hai</span><input id="pQta" type="number" inputmode="numeric" min="0" value="${esc(d.qta ?? 0)}"></label>
+        <label class="campo"><span>Unità</span><input id="pUnita" value="${esc(d.unita)}" placeholder="porzioni, g, sacchetti…"></label>
+      </div>
+      <div class="due">
+        <label class="campo"><span>Avvisami sotto (vuoto = mai)</span><input id="pSoglia" type="number" inputmode="numeric" min="0" value="${esc(d.soglia ?? "")}" placeholder="es. 2"></label>
+        <label class="campo"><span>Di solito ne faccio</span><input id="pResa" type="number" inputmode="numeric" min="0" value="${esc(d.resa ?? "")}" placeholder="facoltativo"></label>
+      </div>
+      <label class="campo"><span>Ultima volta che l'hai fatta</span><input id="pFatto" type="date" value="${esc(d.fatto || "")}"></label>
+      <label class="campo"><span>Note</span><textarea id="pNote" rows="2" placeholder="es. dura circa 2 settimane">${esc(d.note)}</textarea></label>
+      ${nuovo ? "" : `<button class="btn primario" id="pRifatto" style="width:100%;margin-bottom:4px">L'ho appena rifatta</button>`}
+      <div class="azioni">
+        ${nuovo ? `<button class="btn" id="pAnnulla">Annulla</button>` : `<button class="btn pericolo" id="pElimina">Elimina</button>`}
+        <button class="btn${nuovo ? " primario" : ""}" id="pSalva">Salva</button>
+      </div>`, (s, chiudi) => {
+      let luogo = d.luogo;
+      scelta($("#pLuogo", s), luogo, v => luogo = v);
+      const num = v => { v = String(v).trim(); return v === "" ? null : Math.max(0, Number(v) || 0); };
+      const leggi = () => ({
+        nome: $("#pNome", s).value.trim(), luogo,
+        qta: num($("#pQta", s).value) ?? 0,
+        unita: $("#pUnita", s).value.trim(),
+        soglia: num($("#pSoglia", s).value),
+        resa: num($("#pResa", s).value),
+        fatto: $("#pFatto", s).value || null,
+        note: $("#pNote", s).value.trim()
+      });
+      const salva = async dati => {
+        if (!dati.nome) { $("#pNome", s).focus(); toast("Scrivi il nome"); return false; }
+        if (nuovo) await store.collection("preparazioni").add(dati);
+        else await store.collection("preparazioni").doc(x.id).set(dati);
+        return true;
+      };
+      $("#pSalva", s).onclick = async () => { try { if (await salva(leggi())) chiudi(); } catch (e) { errore(e); } };
+      if (nuovo) $("#pAnnulla", s).onclick = chiudi;
+      else {
+        $("#pRifatto", s).onclick = async () => {
+          const dati = leggi(); dati.fatto = oggiISO();
+          if (dati.resa) dati.qta = (Number(dati.qta) || 0) + Number(dati.resa);
+          try { if (await salva(dati)) { chiudi(); toast(`${dati.nome}: ${fmtQta(dati)}`); } } catch (e) { errore(e); }
+        };
+        $("#pElimina", s).onclick = async () => {
+          if (!confirm(`Eliminare "${x.nome}"?`)) return;
+          try { await store.collection("preparazioni").doc(x.id).delete(); chiudi(); } catch (e) { errore(e); }
+        };
+      }
+    });
+  }
+
   /* ---------- DA COMPRARE ---------- */
   function renderSpesa() {
     const bassi = prodotti.filter(sottoScorta).sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "it"));
+    const daRifare = prep.filter(prepBassa).sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "it"));
     const aMano = extra.slice().sort((a, b) => (a.fatto === b.fatto ? (a.creato || "").localeCompare(b.creato || "") : a.fatto ? 1 : -1));
     view.innerHTML = `
       <div class="due" style="grid-template-columns:1fr auto;margin-bottom:6px">
         <input class="cerca" id="nuovoExtra" placeholder="Aggiungi qualcosa a mano…" autocomplete="off" style="margin:0">
         <button class="btn primario piccolo" id="addExtra">Aggiungi</button>
       </div>
+      ${daRifare.length ? `<h2 class="gruppo">Da rifare in casa</h2><div class="lista">${daRifare.map(x => `
+        <div class="riga"><div class="info"><div class="nome">${esc(x.nome)}</div>
+          <div class="sotto"><span>ne restano ${fmtQta(x)}</span></div></div>
+          <button class="btn piccolo" data-rifatto="${x.id}">Rifatto</button></div>`).join("")}</div>` : ""}
       ${bassi.length ? `<h2 class="gruppo">Dalla dispensa</h2><div class="lista">${bassi.map(p => `
         <div class="riga"><div class="info"><div class="nome">${esc(p.nome)}</div>
           <div class="sotto"><span>${esc(nomeLuogo(p.luogo))}</span><span>${p.modo === "livello" ? LIVELLI[p.livello ?? 0] : `ne restano ${Number(p.qta) || 0}`}</span></div></div>
@@ -250,7 +372,7 @@
         <label class="riga"><input type="checkbox" data-extra="${x.id}" ${x.fatto ? "checked" : ""} style="width:20px;height:20px;accent-color:var(--acc)">
           <div class="info"><div class="nome" style="${x.fatto ? "text-decoration:line-through;opacity:.55" : ""}">${esc(x.nome)}</div></div></label>`).join("")}</div>
         ${aMano.some(x => x.fatto) ? `<div class="azioni"><button class="btn" id="pulisci">Togli quelli spuntati</button></div>` : ""}` : ""}
-      ${!bassi.length && !aMano.length ? `<div class="vuoto"><b>Niente da comprare</b>Qui finiscono da soli i prodotti sotto la soglia, più quello che aggiungi a mano.</div>` : ""}`;
+      ${!bassi.length && !aMano.length && !daRifare.length ? `<div class="vuoto"><b>Niente da comprare</b>Qui finiscono da soli i prodotti sotto la soglia, più quello che aggiungi a mano.</div>` : ""}`;
 
     const aggiungi = async () => {
       const inp = $("#nuovoExtra"); const nome = inp.value.trim(); if (!nome) return;
@@ -259,6 +381,7 @@
     $("#addExtra").onclick = aggiungi;
     $("#nuovoExtra").onkeydown = e => { if (e.key === "Enter") aggiungi(); };
     view.querySelectorAll("[data-preso]").forEach(b => b.onclick = () => preso(b.dataset.preso));
+    view.querySelectorAll("[data-rifatto]").forEach(b => b.onclick = () => rifatto(b.dataset.rifatto));
     view.querySelectorAll("[data-extra]").forEach(c => c.onchange = () => store.collection("spesa_extra").doc(c.dataset.extra).update({ fatto: c.checked }).catch(errore));
     const pul = $("#pulisci");
     if (pul) pul.onclick = async () => { try { for (const x of extra.filter(x => x.fatto)) await store.collection("spesa_extra").doc(x.id).delete(); } catch (e) { errore(e); } };
@@ -296,7 +419,7 @@
   async function esporta() {
     try {
       const out = { app: "app-pasti", versione: VERSIONE_APP, esportato: new Date().toISOString(), dati: {} };
-      for (const c of ["prodotti", "spesa_extra"]) {
+      for (const c of ["prodotti", "spesa_extra", "preparazioni"]) {
         const r = await store.collection(c).get();
         out.dati[c] = r.docs.map(d => Object.assign({ id: d.id }, d.data()));
       }
@@ -405,6 +528,7 @@
     store = window.APStore.creaStore(sb, casa);
     $("#tabs").hidden = false; $("#btnImpostazioni").hidden = false;
     store.collection("prodotti").onSnapshot(r => { prodotti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
+    store.collection("preparazioni").onSnapshot(r => { prep = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("spesa_extra").onSnapshot(r => { extra = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") store.ricarica(); });
     render();
@@ -450,7 +574,7 @@
     sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
     sb.auth.onAuthStateChange(ev => { if (ev === "PASSWORD_RECOVERY") chiediNuovaPassword(); });
     document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => vai(b.dataset.view));
-    $("#fab").onclick = () => formProdotto(null);
+    $("#fab").onclick = () => vista === "preparazioni" ? formPrep(null) : formProdotto(null);
     $("#btnImpostazioni").onclick = impostazioni;
     avvia().catch(errore);
   }
