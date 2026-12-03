@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.10.0";
+  const VERSIONE_APP = "0.11.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -587,6 +587,7 @@
     apriScheda(`
       <h3>${nuovo ? "Nuovo prodotto" : "Modifica prodotto"}</h3>
       <label class="campo"><span>Nome</span><input id="fNome" value="${esc(d.nome)}" placeholder="es. Ceci in scatola" autocomplete="off"></label>
+      <div class="campo"><span>Valori nutrizionali</span><div id="fValori"></div></div>
       <div class="campo"><span>Dove sta</span><div class="scelta" id="fLuogo">${LUOGHI.map(l => `<button type="button" data-v="${l.id}">${esc(l.nome)}</button>`).join("")}</div></div>
       <div class="campo"><span>Come lo conto</span><div class="scelta" id="fModo"><button type="button" data-v="pezzi">A confezioni</button><button type="button" data-v="livello">A livello</button></div></div>
       <div id="fPezzi">
@@ -610,6 +611,24 @@
         <button class="btn primario" id="fSalva">Salva</button>
       </div>`, (s, chiudi) => {
       let luogo = d.luogo, modo = d.modo, livello = d.livello ?? 3, sogliaLiv = d.modo === "livello" ? String(d.soglia ?? "") : "1";
+      let alimentoId = d.alimentoId || null;
+      const collega = al => { alimentoId = al ? al.id : null; disegnaValori(); };
+      const disegnaValori = () => {
+        const al = alimentoId && alimenti.find(x => x.id === alimentoId);
+        const box = $("#fValori", s);
+        box.innerHTML = al
+          ? `<div class="valori-link"><div><b>${esc(al.nome)}</b><div class="small muted">${fmtN(al.kcal)} kcal · P ${fmtN(al.p)} · C ${fmtN(al.c)} · G ${fmtN(al.g)} per 100 g</div></div></div>
+             <div class="azioni-valori"><button type="button" class="btn" id="vCambia">Cambia</button><button type="button" class="btn" id="vModifica">Modifica valori</button><button type="button" class="btn" id="vTogli">Togli</button></div>`
+          : `<div class="azioni-valori"><button type="button" class="btn" id="vScan">📷 Codice a barre</button><button type="button" class="btn" id="vCatalogo">Dal catalogo</button></div>`;
+        const nomeOra = () => $("#fNome", s).value.trim();
+        const b = id => $(id, box);
+        if (b("#vScan")) b("#vScan").onclick = () => alimentoDaCodice(nomeOra(), collega);
+        if (b("#vCatalogo")) b("#vCatalogo").onclick = () => scegliAlimento(nomeOra(), collega);
+        if (b("#vCambia")) b("#vCambia").onclick = () => scegliAlimento(nomeOra(), collega);
+        if (b("#vModifica")) b("#vModifica").onclick = () => formAlimento(al, { onSalvato: collega });
+        if (b("#vTogli")) b("#vTogli").onclick = () => collega(null);
+      };
+      disegnaValori();
       const mostra = () => { $("#fPezzi", s).hidden = modo !== "pezzi"; $("#fLivello", s).hidden = modo !== "livello"; };
       scelta($("#fLuogo", s), luogo, v => luogo = v);
       scelta($("#fModo", s), modo, v => { modo = v; mostra(); });
@@ -632,6 +651,7 @@
           orto: $("#fOrto", s).checked,
           base: $("#fBase", s).checked,
           note: $("#fNote", s).value.trim(),
+          alimentoId: alimentoId || null,
           aggiornato: new Date().toISOString()
         };
         try {
@@ -703,9 +723,18 @@
     </div>`;
   }
 
-  function formAlimento(a, nomeIniziale) {
+  /* opz: stringa (nome iniziale) oppure { nome, prefill: {nome,kcal,p,c,g,codice,fonte}, onSalvato(alimento) } */
+  function formAlimento(a, opz) {
+    if (typeof opz === "string") opz = { nome: opz };
+    opz = opz || {};
     const nuovo = !a;
-    const d = Object.assign({ nome: nomeIniziale || "", gruppo: "Altro", stato: "crudo", kcal: null, p: null, c: null, g: null, occhio: null, note: "" }, a || {});
+    const pf = opz.prefill || {};
+    const d = Object.assign({ nome: opz.nome || "", gruppo: "Altro", stato: "crudo", kcal: null, p: null, c: null, g: null, occhio: null, note: "", codice: "" }, a || {});
+    if (pf.nome && !a) d.nome = pf.nome;
+    ["kcal", "p", "c", "g"].forEach(k => { if (pf[k] != null) d[k] = pf[k]; });
+    if (pf.codice) d.codice = pf.codice;
+    if (pf.fonte === "off" && !d.note) d.note = "Valori da Open Food Facts" + (pf.quantita ? ` · confezione ${pf.quantita}` : "");
+    if (pf.fonte) d.stato = a ? d.stato : "—";
     const v = x => x == null ? "" : String(x).replace(".", ",");
     apriScheda(`
       <h3>${nuovo ? "Nuovo alimento" : "Modifica alimento"}</h3>
@@ -713,6 +742,12 @@
       <label class="campo"><span>Gruppo</span><select id="aGruppo">${GRUPPI_ALIM.map(g => `<option${g === d.gruppo ? " selected" : ""}>${esc(g)}</option>`).join("")}</select></label>
       <div class="campo"><span>I valori sono riferiti all'alimento</span><div class="scelta" id="aStato"><button type="button" data-v="crudo">Crudo</button><button type="button" data-v="cotto">Cotto</button><button type="button" data-v="—">Pronto</button></div></div>
       <p class="muted small" style="margin:4px 2px 8px">Valori per 100 g, come nella tabella dell'etichetta. Carboidrati: quelli totali, senza le fibre.</p>
+      <div class="azioni-valori">
+        <button type="button" class="btn" id="aScan">📷 Codice a barre</button>
+        <label class="btn" id="aFotoBtn">🖼 Foto tabella<input type="file" id="aFoto" accept="image/*" capture="environment" hidden></label>
+      </div>
+      <p class="fonte-valori" id="aFonte"${pf.fonte ? "" : " hidden"}>${pf.fonte === "off" ? (pf.completo === false ? "Trovato su Open Food Facts, ma mancano alcuni valori: completali dall'etichetta." : "Trovato su Open Food Facts: controlla che i numeri corrispondano all'etichetta.") : pf.fonte === "nontrovato" ? "Non l'ho trovato su Open Food Facts: fai una foto della tabella o scrivi i valori." : ""}</p>
+      <p class="muted small" id="aCodice"${d.codice ? "" : " hidden"} style="margin:0 2px 8px">Codice a barre: ${esc(d.codice)}</p>
       <div class="due">
         <label class="campo"><span>Proteine (g)</span><input id="aP" inputmode="decimal" value="${esc(v(d.p))}" placeholder="0"></label>
         <label class="campo"><span>Carboidrati (g)</span><input id="aC" inputmode="decimal" value="${esc(v(d.c))}" placeholder="0"></label>
@@ -740,6 +775,46 @@
       };
       ["#aP", "#aC", "#aG", "#aK"].forEach(id => $(id, s).oninput = stima);
       stima();
+      let codice = d.codice || "";
+      const fonte = t => { const f = $("#aFonte", s); f.hidden = !t; f.textContent = t || ""; };
+      const riempi = (v, sovrascriviNome) => {
+        const metti = (id, x) => { if (x != null) $(id, s).value = String(x).replace(".", ","); };
+        metti("#aP", v.p); metti("#aC", v.c); metti("#aG", v.g); metti("#aK", v.kcal);
+        if (v.nome && (sovrascriviNome || !$("#aNome", s).value.trim())) $("#aNome", s).value = v.nome;
+        stima();
+      };
+      $("#aScan", s).onclick = async () => {
+        const c = await window.APValori.scansiona();
+        if (!c) return;
+        const gia = alimenti.find(x => x.codice === c && (!a || x.id !== a.id));
+        if (gia) {
+          if (!confirm(`Questo prodotto è già nel catalogo come “${gia.nome}”. Vuoi usare quello?`)) return;
+          chiudi();
+          if (opz.onSalvato) opz.onSalvato(gia); else formAlimento(gia);
+          return;
+        }
+        codice = c; const ec = $("#aCodice", s); ec.hidden = false; ec.textContent = "Codice a barre: " + c;
+        fonte("Cerco su Open Food Facts…");
+        try {
+          const off = await window.APValori.cercaOFF(c);
+          if (!off) { fonte("Non l'ho trovato su Open Food Facts: fai una foto della tabella o scrivi i valori."); return; }
+          riempi(off, false);
+          if (off.quantita && !$("#aNote", s).value.trim()) $("#aNote", s).value = "Valori da Open Food Facts · confezione " + off.quantita;
+          fonte(off.completo ? "Trovato su Open Food Facts: controlla che i numeri corrispondano all'etichetta." : "Trovato su Open Food Facts, ma mancano alcuni valori: completali dall'etichetta.");
+        } catch (e) { fonte(e.message); }
+      };
+      $("#aFoto", s).onchange = async e => {
+        const f = e.target.files && e.target.files[0]; e.target.value = "";
+        if (!f) return;
+        fonte("Leggo la foto… (la prima volta scarica il lettore, ci vuole qualche secondo)");
+        try {
+          const v = await window.APValori.leggiFoto(f, n => fonte(`Leggo la foto… ${n}%`));
+          const trovati = ["kcal", "p", "c", "g"].filter(k => v[k] != null).length;
+          if (!trovati) { fonte("Non sono riuscita a leggere i valori: riprova con la tabella dritta e ben illuminata, o scrivili a mano."); return; }
+          riempi(v, false);
+          fonte(trovati === 4 ? "Valori letti dalla foto: controllali uno per uno, la lettura può sbagliare." : "Ho letto solo alcuni valori dalla foto: controlla e completa gli altri.");
+        } catch (err) { fonte(err.message || "Non sono riuscita a leggere la foto"); }
+      };
       if (nuovo) setTimeout(() => $("#aNome", s).focus(), 50);
       const an = $("#aAnnulla", s); if (an) an.onclick = chiudi;
       const el = $("#aElimina", s); if (el) el.onclick = async () => {
@@ -757,14 +832,50 @@
         if (p == null && c == null && g == null) { toast("Scrivi almeno proteine, carboidrati e grassi"); return; }
         if ((p || 0) + (c || 0) + (g || 0) > 100) { toast("Proteine + carboidrati + grassi non possono superare 100 g"); return; }
         if (kcal == null) kcal = kcalDaMacro(p, c, g);
-        const dati = { nome, gruppo: $("#aGruppo", s).value, stato, kcal, p: p || 0, c: c || 0, g: g || 0, occhio, note: $("#aNote", s).value.trim(), aggiornato: new Date().toISOString() };
+        const dati = { nome, gruppo: $("#aGruppo", s).value, stato, kcal, p: p || 0, c: c || 0, g: g || 0, occhio, note: $("#aNote", s).value.trim(), codice: codice || "", aggiornato: new Date().toISOString() };
         try {
-          if (nuovo) await store.collection("alimenti").add(Object.assign({ origine: "mio", creato: dati.aggiornato }, dati));
-          else await store.collection("alimenti").doc(a.id).set(Object.assign({}, stripId(a), dati));
+          let id;
+          if (nuovo) id = (await store.collection("alimenti").add(Object.assign({ origine: "mio", creato: dati.aggiornato }, dati))).id;
+          else { id = a.id; await store.collection("alimenti").doc(a.id).set(Object.assign({}, stripId(a), dati)); }
           chiudi();
+          if (opz.onSalvato) opz.onSalvato(Object.assign({ id }, dati));
         } catch (e) { errore(e); }
       };
     });
+  }
+
+  const PAROLE_VUOTE = ["con", "del", "della", "dei", "delle", "allo", "alla", "alle", "per", "senza", "scatola", "vasetto", "confezione", "bio"];
+  /* Scegli un alimento dal catalogo (per collegarlo a un prodotto della dispensa) */
+  function scegliAlimento(cercaIniziale, onScelta) {
+    apriScheda(`
+      <h3>Scegli dal catalogo</h3>
+      <input class="cerca" id="sCerca" type="search" placeholder="Cerca un alimento…" value="${esc(cercaIniziale || "")}" autocomplete="off">
+      <div id="sLista" class="lista" style="margin-top:8px"></div>
+      <div class="azioni"><button class="btn" id="sAnnulla">Annulla</button><button class="btn primario" id="sNuovo">+ Nuovo alimento</button></div>`, (s, chiudi) => {
+      const disegna = () => {
+        const parole = $("#sCerca", s).value.trim().toLowerCase().split(/\s+/).filter(w => w.length > 2 && !PAROLE_VUOTE.includes(w));
+        const punti = a => { const n = (a.nome || "").toLowerCase(); return parole.filter(w => n.includes(w)).length; };
+        let lista = alimenti.map(a => [a, punti(a)]).filter(([, k]) => !parole.length || k > 0)
+          .sort((x, y) => y[1] - x[1] || (x[0].nome || "").localeCompare(y[0].nome || "", "it")).slice(0, 40).map(([a]) => a);
+        $("#sLista", s).innerHTML = lista.length ? lista.map(rigaAlimento).join("") : `<div class="vuoto" style="padding:1rem">Nessun alimento trovato.</div>`;
+        s.querySelectorAll("[data-alim]").forEach(b => b.onclick = () => { const a = alimenti.find(x => x.id === b.dataset.alim); chiudi(); onScelta(a); });
+      };
+      $("#sCerca", s).oninput = disegna; disegna();
+      $("#sAnnulla", s).onclick = chiudi;
+      $("#sNuovo", s).onclick = () => { const n = $("#sCerca", s).value.trim(); chiudi(); formAlimento(null, { nome: n, onSalvato: onScelta }); };
+    });
+  }
+
+  /* Dal codice a barre: se il prodotto è già nel catalogo lo usa, altrimenti cerca su Open Food Facts e apre la scheda da confermare */
+  async function alimentoDaCodice(nomeProdotto, onScelta) {
+    const c = await window.APValori.scansiona();
+    if (!c) return;
+    const gia = alimenti.find(x => x.codice === c);
+    if (gia) { toast(`Già nel catalogo: ${gia.nome}`); onScelta(gia); return; }
+    toast("Cerco su Open Food Facts…");
+    let off = null, fonte = "nontrovato";
+    try { off = await window.APValori.cercaOFF(c); if (off) fonte = "off"; } catch (e) { toast(e.message); }
+    formAlimento(null, { nome: nomeProdotto, prefill: Object.assign({}, off || {}, { codice: c, fonte, nome: off && off.nome ? off.nome : nomeProdotto }), onSalvato: onScelta });
   }
 
   /* ---------- PREPARAZIONI DI CASA ---------- */

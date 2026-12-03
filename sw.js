@@ -1,8 +1,8 @@
 /* App pasti · service worker
    Tiene in cache la "scocca" dell'app così si apre subito; i dati arrivano sempre freschi da Supabase.
    A ogni nuova versione aggiorna VERSIONE qui e VERSIONE_APP in js/app.js. */
-const VERSIONE = "ap-v0.10.0";
-const SCOCCA = ["./", "index.html", "css/style.css", "js/store.js", "js/alimenti-base.js", "js/app.js", "config.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "fonts/anton-latin-400-normal.woff2", "fonts/dm-sans-latin-400-normal.woff2", "fonts/dm-sans-latin-600-normal.woff2", "fonts/dm-sans-latin-700-normal.woff2"];
+const VERSIONE = "ap-v0.11.0";
+const SCOCCA = ["./", "index.html", "css/style.css", "js/store.js", "js/alimenti-base.js", "js/valori.js", "js/app.js", "config.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "fonts/anton-latin-400-normal.woff2", "fonts/dm-sans-latin-400-normal.woff2", "fonts/dm-sans-latin-600-normal.woff2", "fonts/dm-sans-latin-700-normal.woff2"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(VERSIONE).then(c => c.addAll(SCOCCA)).then(() => self.skipWaiting()));
