@@ -1,0 +1,443 @@
+/* App pasti · logica dell'app (passo 1: accesso, casa condivisa, dispensa, lista "da comprare")
+   A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
+(function () {
+  "use strict";
+  const VERSIONE_APP = "0.1.0";
+
+  const LUOGHI = [
+    { id: "dispensa", nome: "Dispensa cucina" },
+    { id: "frigo", nome: "Frigo" },
+    { id: "freezer", nome: "Freezer" },
+    { id: "sgabuzzino", nome: "Sgabuzzino" },
+    { id: "balcone", nome: "Balcone" }
+  ];
+  const LIVELLI = ["Finito", "Poco", "Metà", "Pieno"];
+  const nomeLuogo = id => (LUOGHI.find(l => l.id === id) || { nome: id }).nome;
+
+  const $ = (s, el = document) => el.querySelector(s);
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const view = $("#view");
+
+  let sb = null, store = null, utente = null, casa = null;
+  let prodotti = [], extra = [];
+  let vista = "dispensa", filtroLuogo = "tutti", testoCerca = "";
+
+  /* ---------- piccoli aiuti ---------- */
+  function toast(msg) {
+    const t = document.createElement("div");
+    t.className = "toast"; t.textContent = msg;
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 2600);
+  }
+  function errore(e) { console.error(e); toast("Qualcosa non è andato: " + (e && e.message ? e.message : e)); }
+
+  function apriScheda(html, onReady) {
+    const velo = document.createElement("div");
+    velo.className = "velo";
+    velo.innerHTML = `<div class="scheda" role="dialog" aria-modal="true">${html}</div>`;
+    velo.addEventListener("click", e => { if (e.target === velo) chiudi(); });
+    function chiudi() { velo.remove(); }
+    document.body.appendChild(velo);
+    onReady && onReady(velo.firstElementChild, chiudi);
+    return chiudi;
+  }
+
+  /* Gruppo di pulsanti a scelta singola */
+  function scelta(contenitore, valore, onChange) {
+    contenitore.querySelectorAll("button").forEach(b => {
+      b.setAttribute("aria-pressed", String(b.dataset.v === String(valore)));
+      b.onclick = () => {
+        contenitore.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", "false"));
+        b.setAttribute("aria-pressed", "true");
+        onChange(b.dataset.v);
+      };
+    });
+  }
+
+  /* ---------- regole della dispensa ---------- */
+  const haSoglia = p => p.soglia !== null && p.soglia !== undefined && p.soglia !== "";
+  function sottoScorta(p) {
+    if (p.modo === "livello") return (p.livello ?? 3) <= (haSoglia(p) ? Number(p.soglia) : 1);
+    return haSoglia(p) && (Number(p.qta) || 0) <= Number(p.soglia);
+  }
+  function giorniAllaScadenza(p) {
+    if (!p.scadenza) return null;
+    const oggi = new Date(); oggi.setHours(0, 0, 0, 0);
+    const s = new Date(p.scadenza + "T00:00:00");
+    return Math.round((s - oggi) / 86400000);
+  }
+  function tagScadenza(p) {
+    const g = giorniAllaScadenza(p);
+    if (g === null) return "";
+    if (g < 0) return `<span class="tag warn">scaduto</span>`;
+    if (g === 0) return `<span class="tag warn">scade oggi</span>`;
+    if (g <= 3) return `<span class="tag warn">scade tra ${g} g</span>`;
+    return `<span>scade il ${new Date(p.scadenza + "T00:00:00").toLocaleDateString("it-IT", { day: "numeric", month: "short" })}</span>`;
+  }
+
+  /* ---------- navigazione ---------- */
+  function vai(v) {
+    vista = v;
+    document.querySelectorAll("#tabs button").forEach(b => b.setAttribute("aria-current", b.dataset.view === v ? "page" : "false"));
+    render();
+  }
+  function render() {
+    const fab = $("#fab");
+    fab.hidden = vista !== "dispensa";
+    if (vista === "dispensa") renderDispensa();
+    else if (vista === "spesa") renderSpesa();
+    else if (vista === "preparazioni") renderInArrivo("Preparazioni di casa", "Pane, cereali cotti, seitan, legumi, verdure, pesto e muffin, con l'avviso \"rifare\" sotto la soglia che scegli tu.");
+    else if (vista === "promemoria") renderInArrivo("Promemoria", "Scongela, marina, ammollo e cuoci, con le notifiche a tutti e due.");
+  }
+  function renderInArrivo(titolo, testo) {
+    view.innerHTML = `<div class="vuoto"><b>${esc(titolo)}</b>${esc(testo)}<br><br><span class="small">Arriva nel prossimo passo.</span></div>`;
+  }
+
+  /* ---------- DISPENSA ---------- */
+  function renderDispensa() {
+    const conta = id => prodotti.filter(p => p.luogo === id).length;
+    view.innerHTML = `
+      <div class="chips" id="chips">
+        <button class="chip" data-v="tutti">Tutti<span class="n">${prodotti.length}</span></button>
+        ${LUOGHI.map(l => `<button class="chip" data-v="${l.id}">${esc(l.nome)}<span class="n">${conta(l.id)}</span></button>`).join("")}
+      </div>
+      <input class="cerca" id="cerca" type="search" placeholder="Cerca un prodotto…" value="${esc(testoCerca)}" autocomplete="off">
+      <div id="elenco"></div>`;
+    view.querySelectorAll("#chips .chip").forEach(c => {
+      c.setAttribute("aria-pressed", String(c.dataset.v === filtroLuogo));
+      c.onclick = () => { filtroLuogo = c.dataset.v; renderDispensa(); };
+    });
+    $("#cerca").oninput = e => { testoCerca = e.target.value; renderElenco(); };
+    renderElenco();
+  }
+
+  function renderElenco() {
+    const el = $("#elenco");
+    if (!el) return;
+    const q = testoCerca.trim().toLowerCase();
+    let lista = prodotti.filter(p => (filtroLuogo === "tutti" || p.luogo === filtroLuogo) && (!q || (p.nome || "").toLowerCase().includes(q)));
+    if (!prodotti.length) {
+      el.innerHTML = `<div class="vuoto"><b>La dispensa è vuota</b>Premi + per aggiungere il primo prodotto.</div>`;
+      return;
+    }
+    if (!lista.length) { el.innerHTML = `<div class="vuoto">Nessun prodotto qui.</div>`; return; }
+    lista.sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "it"));
+    const gruppi = filtroLuogo === "tutti" ? LUOGHI.map(l => [l, lista.filter(p => p.luogo === l.id)]).filter(([, ps]) => ps.length) : [[{ nome: nomeLuogo(filtroLuogo) }, lista]];
+    el.innerHTML = gruppi.map(([l, ps]) => `
+      <h2 class="gruppo">${esc(l.nome)}</h2>
+      <div class="lista">${ps.map(rigaProdotto).join("")}</div>`).join("");
+    el.querySelectorAll("[data-apri]").forEach(b => b.onclick = () => formProdotto(prodotti.find(p => p.id === b.dataset.apri)));
+    el.querySelectorAll("[data-piu]").forEach(b => b.onclick = () => cambiaQta(b.dataset.piu, +1));
+    el.querySelectorAll("[data-meno]").forEach(b => b.onclick = () => cambiaQta(b.dataset.meno, -1));
+    el.querySelectorAll("[data-livello]").forEach(b => b.onclick = () => abbassaLivello(b.dataset.livello));
+  }
+
+  function rigaProdotto(p) {
+    const basso = sottoScorta(p);
+    const sotto = [];
+    if (basso) sotto.push(`<span class="tag warn">da comprare</span>`);
+    const ts = tagScadenza(p); if (ts) sotto.push(ts);
+    if (p.orto) sotto.push(`<span class="tag">orto</span>`);
+    if (p.base) sotto.push(`<span class="tag">base</span>`);
+    if (p.modo === "livello") sotto.push(`<span>${LIVELLI[p.livello ?? 3]}</span>`);
+    else if (p.unita) sotto.push(`<span>${esc(p.unita)}</span>`);
+    const controllo = p.modo === "livello"
+      ? `<button class="livello${basso ? " basso" : ""}" data-livello="${p.id}" aria-label="Livello: ${LIVELLI[p.livello ?? 3]}. Tocca per abbassare">${[1, 2, 3].map(i => `<i class="${(p.livello ?? 3) >= i ? "on" : ""}"></i>`).join("")}</button>`
+      : `<div class="contatore"><button data-meno="${p.id}" aria-label="Uno in meno">−</button><span class="val">${Number(p.qta) || 0}</span><button data-piu="${p.id}" aria-label="Uno in più">+</button></div>`;
+    return `<div class="riga">
+      <div class="info"><button class="apri" data-apri="${p.id}"><div class="nome">${esc(p.nome)}</div><div class="sotto">${sotto.join("")}</div></button></div>
+      ${controllo}
+    </div>`;
+  }
+
+  async function cambiaQta(id, delta) {
+    const p = prodotti.find(x => x.id === id); if (!p) return;
+    const qta = Math.max(0, (Number(p.qta) || 0) + delta);
+    try { await store.collection("prodotti").doc(id).update({ qta, aggiornato: new Date().toISOString() }); } catch (e) { errore(e); }
+  }
+  async function abbassaLivello(id) {
+    const p = prodotti.find(x => x.id === id); if (!p) return;
+    const att = p.livello ?? 3;
+    const livello = att === 0 ? 3 : att - 1;   // Pieno → Metà → Poco → Finito → di nuovo Pieno
+    try {
+      await store.collection("prodotti").doc(id).update({ livello, aggiornato: new Date().toISOString() });
+      toast(`${p.nome}: ${LIVELLI[livello]}`);
+    } catch (e) { errore(e); }
+  }
+
+  function formProdotto(p) {
+    const nuovo = !p;
+    const d = Object.assign({ nome: "", luogo: filtroLuogo !== "tutti" ? filtroLuogo : "dispensa", modo: "pezzi", qta: 1, unita: "", soglia: "", livello: 3, scadenza: "", orto: false, base: false, note: "" }, p || {});
+    if (d.modo === "livello" && !haSoglia(d)) d.soglia = 1;
+    apriScheda(`
+      <h3>${nuovo ? "Nuovo prodotto" : "Modifica prodotto"}</h3>
+      <label class="campo"><span>Nome</span><input id="fNome" value="${esc(d.nome)}" placeholder="es. Ceci in scatola" autocomplete="off"></label>
+      <div class="campo"><span>Dove sta</span><div class="scelta" id="fLuogo">${LUOGHI.map(l => `<button type="button" data-v="${l.id}">${esc(l.nome)}</button>`).join("")}</div></div>
+      <div class="campo"><span>Come lo conto</span><div class="scelta" id="fModo"><button type="button" data-v="pezzi">A confezioni</button><button type="button" data-v="livello">A livello</button></div></div>
+      <div id="fPezzi">
+        <div class="due">
+          <label class="campo"><span>Quante ne hai</span><input id="fQta" type="number" inputmode="numeric" min="0" step="1" value="${esc(d.qta)}"></label>
+          <label class="campo"><span>Tipo (facoltativo)</span><input id="fUnita" value="${esc(d.unita)}" placeholder="scatole, vasetti…"></label>
+        </div>
+        <label class="campo"><span>Avvisami quando ne restano (vuoto = mai)</span><input id="fSoglia" type="number" inputmode="numeric" min="0" step="1" value="${d.modo === "pezzi" ? esc(d.soglia) : ""}" placeholder="es. 1"></label>
+      </div>
+      <div id="fLivello">
+        <div class="campo"><span>Quanto ne resta</span><div class="scelta" id="fLiv">${[3, 2, 1, 0].map(i => `<button type="button" data-v="${i}">${LIVELLI[i]}</button>`).join("")}</div></div>
+        <div class="campo"><span>Mettilo in "da comprare" quando è</span><div class="scelta" id="fSogliaLiv"><button type="button" data-v="2">Metà</button><button type="button" data-v="1">Poco</button><button type="button" data-v="0">Finito</button><button type="button" data-v="">Mai</button></div></div>
+      </div>
+      <label class="campo"><span>Scadenza (facoltativa)</span><input id="fScad" type="date" value="${esc(d.scadenza || "")}"></label>
+      <label class="spunta"><input type="checkbox" id="fOrto" ${d.orto ? "checked" : ""}> Dall'orto (portato dai genitori)</label>
+      <label class="spunta"><input type="checkbox" id="fBase" ${d.base ? "checked" : ""}> Base da avere sempre in casa</label>
+      <label class="campo"><span>Note</span><textarea id="fNote" rows="2">${esc(d.note)}</textarea></label>
+      <div class="azioni">
+        ${nuovo ? `<button class="btn" id="fAnnulla">Annulla</button>` : `<button class="btn pericolo" id="fElimina">Elimina</button>`}
+        <button class="btn primario" id="fSalva">Salva</button>
+      </div>`, (s, chiudi) => {
+      let luogo = d.luogo, modo = d.modo, livello = d.livello ?? 3, sogliaLiv = d.modo === "livello" ? String(d.soglia ?? "") : "1";
+      const mostra = () => { $("#fPezzi", s).hidden = modo !== "pezzi"; $("#fLivello", s).hidden = modo !== "livello"; };
+      scelta($("#fLuogo", s), luogo, v => luogo = v);
+      scelta($("#fModo", s), modo, v => { modo = v; mostra(); });
+      scelta($("#fLiv", s), livello, v => livello = Number(v));
+      scelta($("#fSogliaLiv", s), sogliaLiv, v => sogliaLiv = v);
+      mostra();
+      if (nuovo) setTimeout(() => $("#fNome", s).focus(), 50);
+
+      $("#fSalva", s).onclick = async () => {
+        const nome = $("#fNome", s).value.trim();
+        if (!nome) { $("#fNome", s).focus(); toast("Scrivi il nome del prodotto"); return; }
+        const soglia = modo === "pezzi" ? $("#fSoglia", s).value.trim() : sogliaLiv;
+        const dati = {
+          nome, luogo, modo,
+          qta: modo === "pezzi" ? Math.max(0, parseInt($("#fQta", s).value, 10) || 0) : null,
+          unita: modo === "pezzi" ? $("#fUnita", s).value.trim() : "",
+          livello: modo === "livello" ? livello : null,
+          soglia: soglia === "" ? null : Number(soglia),
+          scadenza: $("#fScad", s).value || null,
+          orto: $("#fOrto", s).checked,
+          base: $("#fBase", s).checked,
+          note: $("#fNote", s).value.trim(),
+          aggiornato: new Date().toISOString()
+        };
+        try {
+          if (nuovo) await store.collection("prodotti").add(Object.assign({ creato: dati.aggiornato }, dati));
+          else await store.collection("prodotti").doc(p.id).set(Object.assign({}, stripId(p), dati));
+          chiudi();
+        } catch (e) { errore(e); }
+      };
+      if (nuovo) $("#fAnnulla", s).onclick = chiudi;
+      else $("#fElimina", s).onclick = async () => {
+        if (!confirm(`Eliminare "${p.nome}"?`)) return;
+        try { await store.collection("prodotti").doc(p.id).delete(); chiudi(); } catch (e) { errore(e); }
+      };
+    });
+  }
+  const stripId = o => { const c = Object.assign({}, o); delete c.id; return c; };
+
+  /* ---------- DA COMPRARE ---------- */
+  function renderSpesa() {
+    const bassi = prodotti.filter(sottoScorta).sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "it"));
+    const aMano = extra.slice().sort((a, b) => (a.fatto === b.fatto ? (a.creato || "").localeCompare(b.creato || "") : a.fatto ? 1 : -1));
+    view.innerHTML = `
+      <div class="due" style="grid-template-columns:1fr auto;margin-bottom:6px">
+        <input class="cerca" id="nuovoExtra" placeholder="Aggiungi qualcosa a mano…" autocomplete="off" style="margin:0">
+        <button class="btn primario piccolo" id="addExtra">Aggiungi</button>
+      </div>
+      ${bassi.length ? `<h2 class="gruppo">Dalla dispensa</h2><div class="lista">${bassi.map(p => `
+        <div class="riga"><div class="info"><div class="nome">${esc(p.nome)}</div>
+          <div class="sotto"><span>${esc(nomeLuogo(p.luogo))}</span><span>${p.modo === "livello" ? LIVELLI[p.livello ?? 0] : `ne restano ${Number(p.qta) || 0}`}</span></div></div>
+          <button class="btn piccolo" data-preso="${p.id}">Preso</button></div>`).join("")}</div>` : ""}
+      ${aMano.length ? `<h2 class="gruppo">Aggiunti a mano</h2><div class="lista">${aMano.map(x => `
+        <label class="riga"><input type="checkbox" data-extra="${x.id}" ${x.fatto ? "checked" : ""} style="width:20px;height:20px;accent-color:var(--acc)">
+          <div class="info"><div class="nome" style="${x.fatto ? "text-decoration:line-through;opacity:.55" : ""}">${esc(x.nome)}</div></div></label>`).join("")}</div>
+        ${aMano.some(x => x.fatto) ? `<div class="azioni"><button class="btn" id="pulisci">Togli quelli spuntati</button></div>` : ""}` : ""}
+      ${!bassi.length && !aMano.length ? `<div class="vuoto"><b>Niente da comprare</b>Qui finiscono da soli i prodotti sotto la soglia, più quello che aggiungi a mano.</div>` : ""}`;
+
+    const aggiungi = async () => {
+      const inp = $("#nuovoExtra"); const nome = inp.value.trim(); if (!nome) return;
+      try { await store.collection("spesa_extra").add({ nome, fatto: false, creato: new Date().toISOString() }); } catch (e) { errore(e); }
+    };
+    $("#addExtra").onclick = aggiungi;
+    $("#nuovoExtra").onkeydown = e => { if (e.key === "Enter") aggiungi(); };
+    view.querySelectorAll("[data-preso]").forEach(b => b.onclick = () => preso(b.dataset.preso));
+    view.querySelectorAll("[data-extra]").forEach(c => c.onchange = () => store.collection("spesa_extra").doc(c.dataset.extra).update({ fatto: c.checked }).catch(errore));
+    const pul = $("#pulisci");
+    if (pul) pul.onclick = async () => { try { for (const x of extra.filter(x => x.fatto)) await store.collection("spesa_extra").doc(x.id).delete(); } catch (e) { errore(e); } };
+  }
+
+  /* "Preso": una confezione in più, oppure livello di nuovo pieno */
+  async function preso(id) {
+    const p = prodotti.find(x => x.id === id); if (!p) return;
+    const patch = p.modo === "livello" ? { livello: 3 } : { qta: (Number(p.qta) || 0) + 1 };
+    patch.aggiornato = new Date().toISOString();
+    try { await store.collection("prodotti").doc(id).update(patch); toast(`${p.nome} aggiornato`); } catch (e) { errore(e); }
+  }
+
+  /* ---------- IMPOSTAZIONI ---------- */
+  async function impostazioni() {
+    let info = { nome: "", codice: "" };
+    try { const { data } = await sb.from("casa").select("nome,codice").eq("id", casa).single(); if (data) info = data; } catch (e) { console.error(e); }
+    apriScheda(`
+      <h3>Impostazioni</h3>
+      <p class="muted small" style="margin:0">Casa</p>
+      <p style="margin:2px 0 12px;font-weight:600">${esc(info.nome)}</p>
+      <p class="muted small" style="margin:0">Codice invito (da dare a chi vive con te)</p>
+      <div class="codice">${esc(info.codice || "—")}</div>
+      <p class="muted small" style="margin:0 0 4px">Account: ${esc(utente.email)}</p>
+      <div class="azioni" style="flex-direction:column">
+        <button class="btn" id="iEsporta">Esporta dati (copia di sicurezza)</button>
+        <button class="btn pericolo" id="iEsci">Esci</button>
+      </div>
+      <p class="versione">App pasti · versione ${VERSIONE_APP}</p>`, (s) => {
+      $("#iEsporta", s).onclick = esporta;
+      $("#iEsci", s).onclick = async () => { try { localStorage.removeItem("ap-casa"); } catch (e) {} await sb.auth.signOut(); location.reload(); };
+    });
+  }
+
+  async function esporta() {
+    try {
+      const out = { app: "app-pasti", versione: VERSIONE_APP, esportato: new Date().toISOString(), dati: {} };
+      for (const c of ["prodotti", "spesa_extra"]) {
+        const r = await store.collection(c).get();
+        out.dati[c] = r.docs.map(d => Object.assign({ id: d.id }, d.data()));
+      }
+      const blob = new Blob([JSON.stringify(out, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `app-pasti-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    } catch (e) { errore(e); }
+  }
+
+  /* ---------- ACCESSO ---------- */
+  function schermataAccesso() {
+    $("#tabs").hidden = true; $("#fab").hidden = true; $("#btnImpostazioni").hidden = true;
+    view.innerHTML = `<div class="accesso">
+      <h2>Benvenuta</h2><p class="muted">Entra con il tuo account. Tu e Francesco avete ognuno il vostro.</p>
+      <label class="campo"><span>Email</span><input id="aMail" type="email" autocomplete="email"></label>
+      <label class="campo"><span>Password</span><input id="aPass" type="password" autocomplete="current-password"></label>
+      <div class="errore" id="aErr"></div>
+      <div class="azioni" style="flex-direction:column">
+        <button class="btn primario" id="aEntra">Entra</button>
+        <button class="btn" id="aCrea">Crea un account</button>
+        <button class="btn" id="aReset" style="border:0;background:none;font-weight:500">Password dimenticata?</button>
+      </div></div>`;
+    const mail = () => $("#aMail").value.trim(), pass = () => $("#aPass").value;
+    const err = m => $("#aErr").textContent = m || "";
+    $("#aEntra").onclick = async () => {
+      err();
+      const { error } = await sb.auth.signInWithPassword({ email: mail(), password: pass() });
+      if (error) err(error.message === "Invalid login credentials" ? "Email o password non corrette." : error.message); else avvia();
+    };
+    $("#aCrea").onclick = async () => {
+      err();
+      if (pass().length < 6) return err("La password deve avere almeno 6 caratteri.");
+      const { data, error } = await sb.auth.signUp({ email: mail(), password: pass(), options: { emailRedirectTo: location.origin + location.pathname } });
+      if (error) return err(error.message);
+      if (data.session) avvia(); else err("Ti ho mandato una mail: conferma l'indirizzo e poi entra.");
+    };
+    $("#aReset").onclick = async () => {
+      err();
+      if (!mail()) return err("Scrivi prima la tua email.");
+      const { error } = await sb.auth.resetPasswordForEmail(mail(), { redirectTo: location.origin + location.pathname });
+      err(error ? error.message : "Ti ho mandato una mail per scegliere una nuova password.");
+    };
+  }
+
+  function chiediNuovaPassword() {
+    apriScheda(`<h3>Nuova password</h3>
+      <label class="campo"><span>Nuova password</span><input id="nPass" type="password" autocomplete="new-password"></label>
+      <div class="azioni"><button class="btn primario" id="nSalva">Salva</button></div>`, (s, chiudi) => {
+      $("#nSalva", s).onclick = async () => {
+        const p = $("#nPass", s).value;
+        if (p.length < 6) return toast("Almeno 6 caratteri");
+        const { error } = await sb.auth.updateUser({ password: p });
+        if (error) toast(error.message); else { toast("Password aggiornata"); chiudi(); }
+      };
+    });
+  }
+
+  function schermataCasa() {
+    $("#tabs").hidden = true; $("#fab").hidden = true; $("#btnImpostazioni").hidden = true;
+    view.innerHTML = `<div class="accesso">
+      <h2>La vostra casa</h2><p class="muted">Chi entra per primo crea la casa e riceve un codice. L'altro entra con quel codice.</p>
+      <label class="campo"><span>Nome della casa</span><input id="cNome" placeholder="La nostra cucina"></label>
+      <button class="btn primario" id="cCrea" style="width:100%">Crea la casa</button>
+      <p class="muted centro" style="padding:1rem 0">oppure</p>
+      <label class="campo"><span>Codice ricevuto</span><input id="cCodice" placeholder="es. SALVIA-4821" autocapitalize="characters"></label>
+      <button class="btn" id="cEntra" style="width:100%">Entra con il codice</button>
+      <div class="errore" id="cErr"></div>
+      <button class="btn" id="cEsci" style="width:100%;border:0;background:none;font-weight:500">Esci dall'account</button></div>`;
+    const err = m => $("#cErr").textContent = m || "";
+    $("#cCrea").onclick = async () => {
+      err();
+      const { data, error } = await sb.rpc("crea_casa", { p_nome: $("#cNome").value.trim() || "La nostra cucina" });
+      if (error) return err(error.message);
+      entraInCasa(data.id);
+    };
+    $("#cEntra").onclick = async () => {
+      err();
+      const { data, error } = await sb.rpc("entra_con_codice", { p_codice: $("#cCodice").value });
+      if (error) return err(error.code === "P0002" ? "Codice non valido." : error.message);
+      entraInCasa(data.id);
+    };
+    $("#cEsci").onclick = async () => { await sb.auth.signOut(); location.reload(); };
+  }
+
+  function entraInCasa(id) {
+    casa = id;
+    try { localStorage.setItem("ap-casa", id); } catch (e) {}
+    store = window.APStore.creaStore(sb, casa);
+    $("#tabs").hidden = false; $("#btnImpostazioni").hidden = false;
+    store.collection("prodotti").onSnapshot(r => { prodotti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
+    store.collection("spesa_extra").onSnapshot(r => { extra = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") store.ricarica(); });
+    render();
+  }
+
+  /* Aggiorna senza perdere il testo che stai scrivendo nella ricerca */
+  function aggiornaVista() {
+    if (document.querySelector(".velo")) { if (vista === "dispensa") renderElencoSicuro(); return; }
+    if (vista === "dispensa" && $("#elenco")) {
+      const chips = $("#chips");
+      if (chips) { renderChipsConteggi(); renderElenco(); return; }
+    }
+    render();
+  }
+  function renderElencoSicuro() { if ($("#elenco")) renderElenco(); }
+  function renderChipsConteggi() {
+    document.querySelectorAll("#chips .chip").forEach(c => {
+      const n = c.dataset.v === "tutti" ? prodotti.length : prodotti.filter(p => p.luogo === c.dataset.v).length;
+      const sp = c.querySelector(".n"); if (sp) sp.textContent = n;
+    });
+  }
+
+  async function avvia() {
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) return schermataAccesso();
+    utente = session.user;
+    let salvata = null;
+    try { salvata = localStorage.getItem("ap-casa"); } catch (e) {}
+    const { data, error } = await sb.from("membri_casa").select("casa_id").eq("user_id", utente.id);
+    if (error) { errore(error); return; }
+    const mie = (data || []).map(r => r.casa_id);
+    if (!mie.length) return schermataCasa();
+    entraInCasa(mie.includes(salvata) ? salvata : mie[0]);
+  }
+
+  /* ---------- avvio ---------- */
+  function init() {
+    const cfg = window.AP_CONFIG || {};
+    if (!(window.supabase && window.supabase.createClient)) {
+      view.innerHTML = `<div class="vuoto"><b>Connessione assente</b>Non riesco a caricare l'app. Controlla internet e riapri.</div>`;
+      return;
+    }
+    sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+    sb.auth.onAuthStateChange(ev => { if (ev === "PASSWORD_RECOVERY") chiediNuovaPassword(); });
+    document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => vai(b.dataset.view));
+    $("#fab").onclick = () => formProdotto(null);
+    $("#btnImpostazioni").onclick = impostazioni;
+    avvia().catch(errore);
+  }
+  init();
+})();
