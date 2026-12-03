@@ -271,3 +271,8 @@ h2.gruppo { font-size: 1.15rem; color: var(--ink); letter-spacing: .02em; margin
 .voce button { border: 0; background: var(--rosa); color: #b0156a; width: 28px; height: 28px; border-radius: 50%; }
 .mini-scelta { margin-top: 6px; box-shadow: none; max-height: 200px; overflow-y: auto; }
 .mini-scelta .riga { width: 100%; border: 0; background: #fff; text-align: left; font-weight: 600; }
+
+/* Catalogo alimenti */
+.chip.alim { background: #f1ffc4; color: var(--scuro); }
+.chip.alim[aria-pressed="true"] { background: var(--scuro); color: var(--lime); }
+.macro-riga span { white-space: nowrap; }

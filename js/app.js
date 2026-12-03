@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.9.1";
+  const VERSIONE_APP = "0.10.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -19,7 +19,7 @@
   const view = $("#view");
 
   let sb = null, store = null, utente = null, casa = null;
-  let prodotti = [], extra = [], prep = [], pasti = {}, prom = [], scheletri = [], varianti = [];
+  let prodotti = [], extra = [], prep = [], alimenti = [], pasti = {}, prom = [], scheletri = [], varianti = [];
   let scheletroAperto = null;
   let config = {}, routine = {};
   let vistaPasti = "principali";
@@ -484,9 +484,10 @@
       <div class="chips" id="chips">
         <button class="chip" data-v="tutti">Tutti<span class="n">${tuttiGliElementi().length}</span></button>
         <button class="chip casa" data-v="casa">Fatti in casa<span class="n">${prep.length}</span></button>
+        <button class="chip alim" data-v="alimenti">Alimenti<span class="n">${alimenti.length}</span></button>
         ${LUOGHI.map(l => `<button class="chip" data-v="${l.id}">${esc(l.nome)}<span class="n">${conta(l.id)}</span></button>`).join("")}
       </div>
-      ${filtroLuogo === "casa" ? "" : `<input class="cerca" id="cerca" type="search" placeholder="Cerca un prodotto…" value="${esc(testoCerca)}" autocomplete="off">`}
+      ${filtroLuogo === "casa" ? "" : `<input class="cerca" id="cerca" type="search" placeholder="${filtroLuogo === "alimenti" ? "Cerca un alimento…" : "Cerca un prodotto…"}" value="${esc(testoCerca)}" autocomplete="off">`}
       <div id="elenco"></div>`;
     view.querySelectorAll("#chips .chip").forEach(c => {
       c.setAttribute("aria-pressed", String(c.dataset.v === filtroLuogo));
@@ -511,6 +512,7 @@
     const el = $("#elenco");
     if (!el) return;
     if (filtroLuogo === "casa") return renderPreparazioni(el);
+    if (filtroLuogo === "alimenti") return renderAlimenti(el);
     const q = testoCerca.trim().toLowerCase();
     const tutti = tuttiGliElementi();
     let lista = tutti.filter(p => (filtroLuogo === "tutti" || p.luogo === filtroLuogo) && (!q || (p.nome || "").toLowerCase().includes(q)));
@@ -650,6 +652,120 @@
     });
   }
   const stripId = o => { const c = Object.assign({}, o); delete c.id; return c; };
+
+  /* ---------- ALIMENTI (catalogo degli ingredienti, valori per 100 g) ---------- */
+  const GRUPPI_ALIM = ["Carboidrati", "Proteine", "Legumi", "Latticini", "Grassi", "Verdure", "Frutta", "Colazione e snack", "Condimenti", "Altro"];
+  const numero = v => { const t = String(v ?? "").trim().replace(",", "."); if (t === "") return null; const n = Number(t); return isFinite(n) ? n : NaN; };
+  const fmtN = n => n == null ? "–" : (Math.round(n * 10) / 10).toLocaleString("it-IT");
+  const kcalDaMacro = (p, c, g) => Math.round(4 * (p || 0) + 4 * (c || 0) + 9 * (g || 0));
+
+  async function caricaAlimentiBase() {
+    const btn = $("#caricaAlim"); if (btn) { btn.disabled = true; btn.textContent = "Carico…"; }
+    try {
+      const gia = new Set(alimenti.map(a => (a.nome || "").toLowerCase()));
+      const nuovi = (window.AP_ALIMENTI_BASE || []).filter(r => !gia.has(r[0].toLowerCase()));
+      const ora = new Date().toISOString();
+      for (let i = 0; i < nuovi.length; i += 12) {
+        await Promise.all(nuovi.slice(i, i + 12).map(r => store.collection("alimenti").add({
+          nome: r[0], kcal: r[1], p: r[2], c: r[3], g: r[4], gruppo: r[5], stato: r[6], occhio: r[7], note: r[8] || "", origine: "base", creato: ora })));
+      }
+      toast(`Caricati ${nuovi.length} ingredienti`);
+    } catch (e) { errore(e); if (btn) { btn.disabled = false; btn.textContent = "Riprova"; } }
+  }
+
+  function renderAlimenti(el) {
+    if (!alimenti.length) {
+      const n = (window.AP_ALIMENTI_BASE || []).length;
+      el.innerHTML = `<div class="vuoto"><b>Nessun alimento</b>Qui ci sono i valori nutrizionali per 100 g degli ingredienti che usate: serviranno per calcolare i macro di ricette e giornate.<br><br>
+        <button class="btn primario" id="caricaAlim">Carica i ${n} ingredienti di partenza</button><br><br><span class="small">Oppure premi + per aggiungerne uno tuo.</span></div>`;
+      $("#caricaAlim", el).onclick = caricaAlimentiBase;
+      return;
+    }
+    const q = testoCerca.trim().toLowerCase();
+    const lista = alimenti.filter(a => !q || (a.nome || "").toLowerCase().includes(q) || (a.note || "").toLowerCase().includes(q))
+      .sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "it"));
+    if (!lista.length) { el.innerHTML = `<div class="vuoto">Nessun alimento trovato.<br><br><button class="btn" id="nuovoDaCerca">Aggiungi “${esc(testoCerca.trim())}”</button></div>`; $("#nuovoDaCerca", el).onclick = () => formAlimento(null, testoCerca.trim()); return; }
+    const gruppoDi = a => GRUPPI_ALIM.includes(a.gruppo) ? a.gruppo : "Altro";
+    el.innerHTML = `<p class="muted small" style="margin:0 6px 4px">Valori per 100 g (crudo, se non è scritto “cotto”) · carboidrati senza fibre</p>` +
+      GRUPPI_ALIM.map(gr => [gr, lista.filter(a => gruppoDi(a) === gr)]).filter(([, as]) => as.length).map(([gr, as]) => `
+      <h2 class="gruppo">${esc(gr)}</h2>
+      <div class="lista">${as.map(rigaAlimento).join("")}</div>`).join("");
+    el.querySelectorAll("[data-alim]").forEach(b => b.onclick = () => formAlimento(alimenti.find(a => a.id === b.dataset.alim)));
+  }
+
+  function rigaAlimento(a) {
+    const tag = [];
+    if (a.stato === "cotto") tag.push(`<span class="tag">cotto</span>`);
+    if (a.origine !== "base") tag.push(`<span class="tag casa">tuo</span>`);
+    return `<div class="riga">
+      <div class="info"><button class="apri" data-alim="${a.id}"><div class="nome">${esc(a.nome)}</div>
+        <div class="sotto macro-riga">${tag.join("")}<span><b>${fmtN(a.kcal)}</b> kcal</span><span>P ${fmtN(a.p)}</span><span>C ${fmtN(a.c)}</span><span>G ${fmtN(a.g)}</span></div></button></div>
+    </div>`;
+  }
+
+  function formAlimento(a, nomeIniziale) {
+    const nuovo = !a;
+    const d = Object.assign({ nome: nomeIniziale || "", gruppo: "Altro", stato: "crudo", kcal: null, p: null, c: null, g: null, occhio: null, note: "" }, a || {});
+    const v = x => x == null ? "" : String(x).replace(".", ",");
+    apriScheda(`
+      <h3>${nuovo ? "Nuovo alimento" : "Modifica alimento"}</h3>
+      <label class="campo"><span>Nome</span><input id="aNome" value="${esc(d.nome)}" placeholder="es. Yogurt alla frutta Lidl" autocomplete="off"></label>
+      <label class="campo"><span>Gruppo</span><select id="aGruppo">${GRUPPI_ALIM.map(g => `<option${g === d.gruppo ? " selected" : ""}>${esc(g)}</option>`).join("")}</select></label>
+      <div class="campo"><span>I valori sono riferiti all'alimento</span><div class="scelta" id="aStato"><button type="button" data-v="crudo">Crudo</button><button type="button" data-v="cotto">Cotto</button><button type="button" data-v="—">Così com'è</button></div></div>
+      <p class="muted small" style="margin:4px 2px 8px">Valori per 100 g, come nella tabella dell'etichetta. Carboidrati: quelli totali, senza le fibre.</p>
+      <div class="due">
+        <label class="campo"><span>Proteine (g)</span><input id="aP" inputmode="decimal" value="${esc(v(d.p))}" placeholder="0"></label>
+        <label class="campo"><span>Carboidrati (g)</span><input id="aC" inputmode="decimal" value="${esc(v(d.c))}" placeholder="0"></label>
+      </div>
+      <div class="due">
+        <label class="campo"><span>Grassi (g)</span><input id="aG" inputmode="decimal" value="${esc(v(d.g))}" placeholder="0"></label>
+        <label class="campo"><span>Energia (kcal)</span><input id="aK" inputmode="decimal" value="${esc(v(d.kcal))}" placeholder="auto"></label>
+      </div>
+      <p class="muted small" id="aStima" style="margin:-4px 2px 10px"></p>
+      <label class="campo"><span>Se lo usi “a occhio”, quanti grammi contare (facoltativo)</span><input id="aOcchio" inputmode="numeric" value="${esc(v(d.occhio))}" placeholder="es. 150 per una porzione di verdura"></label>
+      <label class="campo"><span>Note</span><textarea id="aNote" rows="2">${esc(d.note)}</textarea></label>
+      <div class="azioni">
+        ${nuovo ? `<button class="btn" id="aAnnulla">Annulla</button>` : `<button class="btn pericolo" id="aElimina">Elimina</button>`}
+        <button class="btn primario" id="aSalva">Salva</button>
+      </div>`, (s, chiudi) => {
+      let stato = d.stato || "crudo";
+      scelta($("#aStato", s), stato, x => stato = x);
+      const stima = () => {
+        const p = numero($("#aP", s).value), c = numero($("#aC", s).value), g = numero($("#aG", s).value), k = numero($("#aK", s).value);
+        const calc = kcalDaMacro(p, c, g);
+        let t = (p || c || g) ? `Dai macro risultano circa ${calc} kcal.` : "";
+        if (k && calc && Math.abs(k - calc) > Math.max(25, k * 0.15)) t += " Controlla: le kcal scritte sono parecchio diverse.";
+        if ((p || 0) + (c || 0) + (g || 0) > 100) t = "Proteine + carboidrati + grassi superano 100 g: controlla i numeri.";
+        $("#aStima", s).textContent = t;
+      };
+      ["#aP", "#aC", "#aG", "#aK"].forEach(id => $(id, s).oninput = stima);
+      stima();
+      if (nuovo) setTimeout(() => $("#aNome", s).focus(), 50);
+      const an = $("#aAnnulla", s); if (an) an.onclick = chiudi;
+      const el = $("#aElimina", s); if (el) el.onclick = async () => {
+        if (!confirm(`Eliminare “${d.nome}” dal catalogo?`)) return;
+        try { await store.collection("alimenti").doc(a.id).delete(); chiudi(); toast("Eliminato"); } catch (e) { errore(e); }
+      };
+      $("#aSalva", s).onclick = async () => {
+        const nome = $("#aNome", s).value.trim();
+        if (!nome) { $("#aNome", s).focus(); toast("Scrivi il nome dell'alimento"); return; }
+        const doppio = alimenti.find(x => (x.nome || "").toLowerCase() === nome.toLowerCase() && (!a || x.id !== a.id));
+        if (doppio) { toast("C'è già un alimento con questo nome"); return; }
+        const p = numero($("#aP", s).value), c = numero($("#aC", s).value), g = numero($("#aG", s).value);
+        let kcal = numero($("#aK", s).value), occhio = numero($("#aOcchio", s).value);
+        if ([p, c, g, kcal, occhio].some(x => Number.isNaN(x) || (x != null && x < 0))) { toast("Controlla i numeri: solo cifre, con la virgola"); return; }
+        if (p == null && c == null && g == null) { toast("Scrivi almeno proteine, carboidrati e grassi"); return; }
+        if ((p || 0) + (c || 0) + (g || 0) > 100) { toast("Proteine + carboidrati + grassi non possono superare 100 g"); return; }
+        if (kcal == null) kcal = kcalDaMacro(p, c, g);
+        const dati = { nome, gruppo: $("#aGruppo", s).value, stato, kcal, p: p || 0, c: c || 0, g: g || 0, occhio, note: $("#aNote", s).value.trim(), aggiornato: new Date().toISOString() };
+        try {
+          if (nuovo) await store.collection("alimenti").add(Object.assign({ origine: "mio", creato: dati.aggiornato }, dati));
+          else await store.collection("alimenti").doc(a.id).set(Object.assign({}, stripId(a), dati));
+          chiudi();
+        } catch (e) { errore(e); }
+      };
+    });
+  }
 
   /* ---------- PREPARAZIONI DI CASA ---------- */
   const MODELLI_PREP = [
@@ -1219,7 +1335,7 @@
   async function esporta() {
     try {
       const out = { app: "app-pasti", versione: VERSIONE_APP, esportato: new Date().toISOString(), dati: {} };
-      for (const c of ["pasti", "prodotti", "spesa_extra", "preparazioni", "promemoria", "scheletri", "varianti", "config"]) {
+      for (const c of ["pasti", "prodotti", "alimenti", "spesa_extra", "preparazioni", "promemoria", "scheletri", "varianti", "config"]) {
         const r = await store.collection(c).get();
         out.dati[c] = r.docs.map(d => Object.assign({ id: d.id }, d.data()));
       }
@@ -1333,6 +1449,7 @@
     store.collection("varianti").onSnapshot(r => { varianti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("promemoria").onSnapshot(r => { prom = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("pasti").onSnapshot(r => { pasti = {}; r.docs.forEach(d => pasti[d.id] = d.data()); aggiornaVista(); }, errore);
+    store.collection("alimenti").onSnapshot(r => { alimenti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("preparazioni").onSnapshot(r => { prep = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("spesa_extra").onSnapshot(r => { extra = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") store.ricarica(); });
@@ -1353,7 +1470,7 @@
   function renderChipsConteggi() {
     document.querySelectorAll("#chips .chip").forEach(c => {
       const tutti = tuttiGliElementi();
-      const n = c.dataset.v === "tutti" ? tutti.length : c.dataset.v === "casa" ? prep.length : tutti.filter(p => p.luogo === c.dataset.v).length;
+      const n = c.dataset.v === "tutti" ? tutti.length : c.dataset.v === "casa" ? prep.length : c.dataset.v === "alimenti" ? alimenti.length : tutti.filter(p => p.luogo === c.dataset.v).length;
       const sp = c.querySelector(".n"); if (sp) sp.textContent = n;
     });
   }
@@ -1381,7 +1498,7 @@
     sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
     sb.auth.onAuthStateChange(ev => { if (ev === "PASSWORD_RECOVERY") chiediNuovaPassword(); });
     document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => vai(b.dataset.view));
-    $("#fab").onclick = () => vista === "promemoria" ? formPromemoria(null) : vista === "ricette" ? formScheletro(null) : filtroLuogo === "casa" ? formPrep(null) : formProdotto(null);
+    $("#fab").onclick = () => vista === "promemoria" ? formPromemoria(null) : vista === "ricette" ? formScheletro(null) : filtroLuogo === "casa" ? formPrep(null) : filtroLuogo === "alimenti" ? formAlimento(null) : formProdotto(null);
     $("#btnImpostazioni").onclick = impostazioni;
     avvia().catch(errore);
   }
