@@ -53,8 +53,9 @@ async function giroCasa(casa: string, subs: Doc[], now: number) {
   // Promemoria arrivati (non quelli vecchi di oltre 12 ore: non ha senso mandarli in ritardo)
   for (const p of promL) {
     const d = p.data;
-    if (d.fatto || !d.ts || d.ts > now || now - d.ts > 12 * HOUR || log.prom[p.id]) continue;
-    messaggi.push({ chiave: p.id, titolo: d.titolo || "Promemoria", testo: d.testo || "", tag: "prom-" + p.id, dove: "prom" });
+    const chiave = p.id + "|" + d.ts;   // se cambi l'orario, il promemoria riparte
+    if (d.fatto || !d.ts || d.ts > now || now - d.ts > 12 * HOUR || log.prom[chiave]) continue;
+    messaggi.push({ chiave, titolo: d.titolo || "Promemoria", testo: d.testo || "", tag: "prom-" + p.id, dove: "prom" });
   }
   // Preparazioni sotto soglia: un avviso solo, finché non la rifai
   for (const x of prepL) {

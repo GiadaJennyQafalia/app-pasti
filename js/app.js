@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.6.0";
+  const VERSIONE_APP = "0.6.1";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -522,6 +522,19 @@
   }
   const DAY_MS = 86400000;
 
+  /* Apre il calendario del telefono con l'evento già compilato (su Android l'app Calendario, altrove Google Calendar) */
+  function aggiungiAlCalendario({ titolo, ts, durataMin = 15, note = "Dall'App pasti" }) {
+    const fine = ts + durataMin * 60000;
+    if (/Android/i.test(navigator.userAgent)) {
+      const e = encodeURIComponent;
+      location.href = `intent:#Intent;action=android.intent.action.INSERT;type=vnd.android.cursor.dir/event;S.title=${e(titolo)};S.description=${e(note)};l.beginTime=${ts};l.endTime=${fine};S.browser_fallback_url=${e(urlGoogleCal(titolo, ts, fine, note))};end`;
+    } else window.open(urlGoogleCal(titolo, ts, fine, note), "_blank");
+  }
+  function urlGoogleCal(titolo, ts, fine, note) {
+    const f = x => new Date(x).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+    return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(titolo)}&dates=${f(ts)}/${f(fine)}&details=${encodeURIComponent(note)}`;
+  }
+
   function renderPromemoria() {
     const ora = Date.now();
     const daFare = prom.filter(p => !p.fatto).sort((a, b) => a.ts - b.ts);
@@ -539,12 +552,14 @@
         <input type="checkbox" data-pfatto="${p.id}" ${p.fatto ? "checked" : ""} class="spunta-tonda">
         <div class="info"><button class="apri" data-apri-prom="${p.id}" type="button"><div class="nome">${esc(titoloProm(p))}</div>
           <div class="sotto"><span class="tag tipo-${esc(p.tipo)}">${esc(TIPI[p.tipo] ? p.tipo : "altro")}</span><span>${esc(quandoTesto(p.ts))}</span></div></button></div>
+        ${p.fatto ? "" : `<button class="icon-btn cal" type="button" data-cal="${p.id}" aria-label="Aggiungi al calendario">📅</button>`}
       </label>`;
     view.innerHTML = `
       ${notificheAvviso()}
       ${gruppi.length ? gruppi.map(([t, l]) => `<h2 class="gruppo">${t}</h2><div class="lista">${l.map(riga).join("")}</div>`).join("")
         : `<div class="vuoto"><b>Nessun promemoria</b>Premi + per crearne uno, oppure aggiungilo da un piatto nella scheda Settimana.</div>`}`;
     view.querySelectorAll("[data-pfatto]").forEach(c => c.onchange = () => store.collection("promemoria").doc(c.dataset.pfatto).update({ fatto: c.checked, fattoTs: Date.now() }).catch(errore));
+    view.querySelectorAll("[data-cal]").forEach(b => b.onclick = e => { e.preventDefault(); const x = prom.find(p => p.id === b.dataset.cal); if (x) aggiungiAlCalendario({ titolo: titoloProm(x), ts: x.ts }); });
     view.querySelectorAll("[data-apri-prom]").forEach(b => b.onclick = e => { e.preventDefault(); formPromemoria(prom.find(p => p.id === b.dataset.apriProm)); });
     const ba = $("#attivaNotifiche"); if (ba) ba.onclick = async () => { try { await pushAttiva(); render(); } catch (e) { errore(e); } };
   }
@@ -564,6 +579,7 @@
         <label class="campo"><span>Giorno</span><input id="rData" type="date" value="${dataISO(dt)}"></label>
         <label class="campo"><span>Ora</span><input id="rOra" type="time" value="${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}"></label>
       </div>
+      <button class="btn" id="rCal" style="width:100%;margin-top:4px">📅 ${nuovo ? "Salva e aggiungi al calendario" : "Aggiungi al calendario"}</button>
       <div class="azioni">
         ${nuovo ? `<button class="btn" id="rAnnulla">Annulla</button>` : `<button class="btn pericolo" id="rElimina">Elimina</button>`}
         <button class="btn primario" id="rSalva">Salva</button>
@@ -578,13 +594,16 @@
         if (b.dataset.v === "domsera") { x.setDate(x.getDate() + 1); x.setHours(20, 0, 0, 0); }
         $("#rData", s).value = dataISO(x); $("#rOra", s).value = String(x.getHours()).padStart(2, "0") + ":00";
       });
-      $("#rSalva", s).onclick = async () => {
+      const salvaEChiudi = async (calendario) => {
         const cosa = $("#rCosa", s).value.trim();
         if (!cosa) { $("#rCosa", s).focus(); toast("Scrivi cosa devi fare"); return; }
         const ts = new Date(`${$("#rData", s).value}T${$("#rOra", s).value || "20:00"}:00`).getTime();
         if (!ts) { toast("Scegli giorno e ora"); return; }
-        try { await salvaPromemoria({ tipo, cosa, ts, pasto: d.pasto || null }, nuovo ? null : p.id); chiudi(); } catch (e) { errore(e); }
+        try { await salvaPromemoria({ tipo, cosa, ts, pasto: d.pasto || null }, nuovo ? null : p.id); chiudi(); } catch (e) { return errore(e); }
+        if (calendario) aggiungiAlCalendario({ titolo: titoloProm({ tipo, cosa }), ts });
       };
+      $("#rSalva", s).onclick = () => salvaEChiudi(false);
+      $("#rCal", s).onclick = () => salvaEChiudi(true);
       if (nuovo) $("#rAnnulla", s).onclick = chiudi;
       else $("#rElimina", s).onclick = async () => { try { await store.collection("promemoria").doc(p.id).delete(); chiudi(); } catch (e) { errore(e); } };
     });

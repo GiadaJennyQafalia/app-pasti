@@ -227,3 +227,5 @@ h2.gruppo { font-size: 1.15rem; color: var(--ink); letter-spacing: .02em; margin
 .avviso b { font-family: "Anton"; font-weight: 400; text-transform: uppercase; letter-spacing: .02em; color: var(--lime); }
 .avviso span { font-size: .88rem; grid-column: 1; opacity: .85; }
 .avviso .btn { grid-row: 1 / span 2; grid-column: 2; background: var(--lime); color: var(--scuro); }
+
+.icon-btn.cal { background: #f4f0ff; font-size: 1.1rem; flex: none; }
