@@ -711,7 +711,7 @@
       <h3>${nuovo ? "Nuovo alimento" : "Modifica alimento"}</h3>
       <label class="campo"><span>Nome</span><input id="aNome" value="${esc(d.nome)}" placeholder="es. Yogurt alla frutta Lidl" autocomplete="off"></label>
       <label class="campo"><span>Gruppo</span><select id="aGruppo">${GRUPPI_ALIM.map(g => `<option${g === d.gruppo ? " selected" : ""}>${esc(g)}</option>`).join("")}</select></label>
-      <div class="campo"><span>I valori sono riferiti all'alimento</span><div class="scelta" id="aStato"><button type="button" data-v="crudo">Crudo</button><button type="button" data-v="cotto">Cotto</button><button type="button" data-v="—">Così com'è</button></div></div>
+      <div class="campo"><span>I valori sono riferiti all'alimento</span><div class="scelta" id="aStato"><button type="button" data-v="crudo">Crudo</button><button type="button" data-v="cotto">Cotto</button><button type="button" data-v="—">Pronto</button></div></div>
       <p class="muted small" style="margin:4px 2px 8px">Valori per 100 g, come nella tabella dell'etichetta. Carboidrati: quelli totali, senza le fibre.</p>
       <div class="due">
         <label class="campo"><span>Proteine (g)</span><input id="aP" inputmode="decimal" value="${esc(v(d.p))}" placeholder="0"></label>
