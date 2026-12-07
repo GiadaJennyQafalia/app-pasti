@@ -323,3 +323,12 @@ h2.gruppo { font-size: 1.15rem; color: var(--ink); letter-spacing: .02em; margin
 .g-riga.sub { padding-left: 14px; }
 .g-riga .g-nome { flex: 1; text-align: left; border: 0; background: transparent; padding: 8px 4px; color: var(--scuro); font-size: .95rem; }
 .g-aggsub { margin: 4px 0 2px 14px; }
+
+/* Importa da Claude */
+.ab-riga { display: flex; gap: 8px; align-items: center; padding: 10px; border-radius: 14px; margin-bottom: 6px; background: #f4f0ff; }
+.ab-riga.ok { background: #f1ffc4; }
+.ab-riga.forse { background: #fff4cc; }
+.ab-riga.nuovo { background: #ffe3f1; }
+.ab-testo { flex: 1; min-width: 0; line-height: 1.3; }
+.ab-azioni { display: flex; flex-direction: column; gap: 4px; }
+#icTesto, #ctTesto { width: 100%; font-family: ui-monospace, monospace; font-size: .8rem; }

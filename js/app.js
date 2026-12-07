@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.12.0";
+  const VERSIONE_APP = "0.13.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -735,9 +735,10 @@
     const d = Object.assign({ nome: opz.nome || "", gruppo: "Altro", stato: "crudo", kcal: null, p: null, c: null, g: null, occhio: null, note: "", codice: "" }, a || {});
     if (pf.nome && !a) d.nome = pf.nome;
     ["kcal", "p", "c", "g"].forEach(k => { if (pf[k] != null) d[k] = pf[k]; });
+    if (pf.gruppo && !a) d.gruppo = pf.gruppo;
     if (pf.codice) d.codice = pf.codice;
     if (pf.fonte === "off" && !d.note) d.note = "Valori da Open Food Facts" + (pf.quantita ? ` · confezione ${pf.quantita}` : "");
-    if (pf.fonte) d.stato = a ? d.stato : "—";
+    if (pf.fonte === "off" || pf.fonte === "nontrovato") d.stato = a ? d.stato : "—";
     const v = x => x == null ? "" : String(x).replace(".", ",");
     apriScheda(`
       <h3>${nuovo ? "Nuovo alimento" : "Modifica alimento"}</h3>
@@ -749,7 +750,7 @@
         <button type="button" class="btn" id="aScan">📷 Codice a barre</button>
         <label class="btn" id="aFotoBtn">🖼 Foto tabella<input type="file" id="aFoto" accept="image/*" capture="environment" hidden></label>
       </div>
-      <p class="fonte-valori" id="aFonte"${pf.fonte ? "" : " hidden"}>${pf.fonte === "off" ? (pf.completo === false ? "Trovato su Open Food Facts, ma mancano alcuni valori: completali dall'etichetta." : "Trovato su Open Food Facts: controlla che i numeri corrispondano all'etichetta.") : pf.fonte === "nontrovato" ? "Non l'ho trovato su Open Food Facts: fai una foto della tabella o scrivi i valori." : ""}</p>
+      <p class="fonte-valori" id="aFonte"${pf.fonte ? "" : " hidden"}>${pf.fonte === "off" ? (pf.completo === false ? "Trovato su Open Food Facts, ma mancano alcuni valori: completali dall'etichetta." : "Trovato su Open Food Facts: controlla che i numeri corrispondano all'etichetta.") : pf.fonte === "nontrovato" ? "Non l'ho trovato su Open Food Facts: fai una foto della tabella o scrivi i valori." : pf.fonte === "claude" ? "Valori proposti da Claude (indicativi): controllali o correggili con l'etichetta." : ""}</p>
       <p class="muted small" id="aCodice"${d.codice ? "" : " hidden"} style="margin:0 2px 8px">Codice a barre: ${esc(d.codice)}</p>
       <div class="due">
         <label class="campo"><span>Proteine (g)</span><input id="aP" inputmode="decimal" value="${esc(v(d.p))}" placeholder="0"></label>
@@ -1101,9 +1102,10 @@
             <span class="sch-nome">${esc(c.nome)}</span><span class="sch-info">${n ? `${n} ${n === 1 ? "ricetta" : "ricette"}` : "nessuna ricetta"}</span></button>`;
         }).join("")}${ricette.some(r => !categoriaDi(r)) ? `<button class="sch-card" data-cat="_senza" style="background:#eee"><span class="sch-nome">Senza categoria</span><span class="sch-info">${ricette.filter(r => !categoriaDi(r)).length} da spostare</span></button>` : ""}</div>
         ${!ricette.length ? `<p class="muted small centro" style="margin:12px 6px">Premi + per scrivere la tua prima ricetta.</p>` : ""}
-        <div class="azioni"><button class="btn" id="gestisciCat">Categorie ed etichette</button></div>`;
+        <div class="azioni"><button class="btn" id="importaClaude">Importa da Claude</button><button class="btn" id="gestisciCat">Categorie ed etichette</button></div>`;
       view.querySelectorAll("[data-cat]").forEach(b => b.onclick = () => { catAperta = b.dataset.cat; render(); window.scrollTo(0, 0); });
       $("#gestisciCat").onclick = gestisciCategorie;
+      $("#importaClaude").onclick = importaDaClaude;
     }
     const cr = $("#cercaRic");
     cr.oninput = () => { cercaRicette = cr.value; const pos = cr.selectionStart; renderRicette(); const n = $("#cercaRic"); n.focus(); try { n.setSelectionRange(pos, pos); } catch (e) {} };
@@ -1152,7 +1154,7 @@
     });
   }
 
-  function formRicetta(r, copia = false) {
+  function formRicetta(r, copia = false, onSalvata = null) {
     const nuovo = !r || copia || !r.id;
     const cfg = cfgRic();
     const d = JSON.parse(JSON.stringify(Object.assign({ nome: "", tipo: "piatto", catId: (catAperta !== "_senza" && catAperta) || (cfg.categorie[0] || {}).id || null, subId: null, etichette: [], tempi: {}, ingr: [], passaggi: [], abbinamenti: "", note: "", voto: 0 }, r || {})));
@@ -1263,6 +1265,7 @@
           if (nuovo) await store.collection("ricette").add(Object.assign({ creato: dati.aggiornato }, dati));
           else await store.collection("ricette").doc(r.id).set(Object.assign({}, stripId(r), dati));
           chiudi(); toast("Ricetta salvata");
+          if (onSalvata) onSalvata();
         } catch (e) { errore(e); }
       };
       if (nuovo) $("#rAnnulla", s).onclick = chiudi;
@@ -1306,6 +1309,201 @@
       $("#gAggEt", s).onclick = () => { const n = chiedi("Nome dell'etichetta"); if (n) { c.etichette.push({ id: nuovoIdBreve(), nome: n }); disegna(); } };
       $("#gAnnulla", s).onclick = chiudi;
       $("#gSalva", s).onclick = async () => { try { await salvaConfigRicette(c); chiudi(); toast("Salvato"); } catch (e) { errore(e); } };
+    });
+  }
+
+  /* ---------- CLAUDE: esporta il catalogo, importa ricette scritte da Claude ---------- */
+  const normNome = t => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  /* Punteggio di somiglianza tra un nome cercato e un alimento del catalogo (0 = nessuna parola in comune) */
+  const SINONIMI = { evo: "extravergine", parmigiano: "grana", pomodorini: "pomodori", uovo: "uova" };
+  function punteggioAlimento(a, frase) {
+    const f = normNome(frase).split(" ").map(w => SINONIMI[w] || w).join(" "), n = normNome(a.nome);
+    if (!f) return 0;
+    if (n === f) return 100;
+    const parole = f.split(" ").filter(w => w.length > 2 && !PAROLE_VUOTE.includes(w));
+    const pn = n.split(" ");
+    const k = parole.filter(w => pn.some(x => x.startsWith(w) || w.startsWith(x) && x.length > 3)).length;
+    if (!k) return 0;
+    return k * 10 + (parole[0] && n.startsWith(parole[0]) ? 20 : 0) - Math.max(0, pn.length - parole.length) * 2;
+  }
+  function candidatiAlimento(frase, quanti = 4) {
+    return alimenti.map(a => [a, punteggioAlimento(a, frase)]).filter(([, k]) => k > 0)
+      .sort((x, y) => y[1] - x[1] || (x[0].nome || "").localeCompare(y[0].nome || "", "it")).slice(0, quanti).map(([a]) => a);
+  }
+
+  function testoPerClaude() {
+    const cfg = cfgRic();
+    const perGruppo = GRUPPI_ALIM.map(g => [g, alimenti.filter(a => (GRUPPI_ALIM.includes(a.gruppo) ? a.gruppo : "Altro") === g).map(a => a.nome).sort((x, y) => x.localeCompare(y, "it"))]).filter(([, l]) => l.length);
+    return `APP PASTI · dati per Claude (aggiornati al ${new Date().toLocaleDateString("it-IT")})
+
+CATEGORIE (Categoria > Sottocategoria):
+${cfg.categorie.map(c => "- " + c.nome + ((c.sub || []).length ? " > " + c.sub.map(s => s.nome).join(", ") : "")).join("\n")}
+
+ETICHETTE: ${cfg.etichette.map(e => e.nome).join(", ")}
+
+ALIMENTI NEL CATALOGO (usa questi nomi esatti):
+${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}
+
+FORMATO RICETTA (una o più, ognuna tra #RICETTA e #FINE):
+#RICETTA
+nome: Pasta zucca e ceci
+categoria: Italiano > Pasta
+etichette: veloce, meal prep
+tempi: preparazione 10, riposo 0, cottura 25
+ingredienti (una porzione di Giada, grammi a crudo):
+- Pasta di semola | 80 g
+- Zucca | a occhio
+- Ceci cotti (scatola o fatti in casa) | 100 g
+- Olio extravergine d'oliva | 10 g
+- Finocchio | 100 g | nuovo: Verdure, 31 kcal, P 1.2, C 4, G 0.2
+procedimento:
+1. Cuoci la zucca con l'olio
+2. Aggiungi ceci e pasta
+abbinamenti: con zucchine al posto della zucca
+note:
+#FINE
+
+Regole: grammi sempre per UNA porzione di Giada; "a occhio" per verdure e condimenti non pesati; per un ingrediente che non è nel catalogo aggiungi "| nuovo: Gruppo, kcal, P, C, G" con i valori per 100 g.`;
+  }
+
+  async function copiaPerClaude() {
+    const t = testoPerClaude();
+    try { await navigator.clipboard.writeText(t); toast("Copiato: incollalo nella chat con Claude"); return; } catch (e) { /* niente appunti: mostro il testo */ }
+    apriScheda(`<h3>Per Claude</h3><p class="muted small" style="margin:-6px 0 8px">Seleziona tutto e copia.</p><textarea id="ctTesto" rows="14" readonly>${esc(t)}</textarea><div class="azioni"><button class="btn primario" id="ctOk">Fatto</button></div>`, (s, chiudi) => {
+      const ta = $("#ctTesto", s); ta.focus(); ta.select(); $("#ctOk", s).onclick = chiudi;
+    });
+  }
+
+  /* Legge uno o più blocchi #RICETTA … #FINE (tollerante: anche senza marcatori se c'è "nome:") */
+  function leggiRicetteClaude(testo) {
+    const t = String(testo || "").replace(/\r/g, "").replace(/[*`]/g, "");
+    let blocchi = t.split(/#\s*RICETTA/i).slice(1).map(b => b.split(/#\s*FINE/i)[0]);
+    if (!blocchi.length && /^\s*nome\s*:/im.test(t)) blocchi = [t];
+    const num = s => { const n = parseFloat(String(s).replace(",", ".")); return isFinite(n) ? n : null; };
+    return blocchi.map(b => {
+      const r = { nome: "", categoria: "", etichette: [], tempi: {}, ingr: [], passaggi: [], abbinamenti: "", note: "", avvisi: [] };
+      let sezione = "";
+      b.split("\n").forEach(riga => {
+        const l = riga.trim(); if (!l) return;
+        const m = l.match(/^([a-zà ]+?)\s*(\([^)]*\))?\s*:\s*(.*)$/i);
+        const chiave = m ? normNome(m[1]) : "";
+        if (m && ["nome", "categoria", "etichette", "tempi", "ingredienti", "procedimento", "abbinamenti", "possibili abbinamenti", "note"].includes(chiave)) {
+          const v = m[3].trim();
+          sezione = chiave;
+          if (chiave === "nome") r.nome = v;
+          else if (chiave === "categoria") r.categoria = v;
+          else if (chiave === "etichette") r.etichette = v.split(/[,;]/).map(x => x.trim()).filter(Boolean);
+          else if (chiave === "tempi") {
+            const prendi = re => { const x = v.match(re); return x ? Math.round(num(x[1])) || null : null; };
+            r.tempi = { prep: prendi(/prep\w*\s*(\d+)/i), riposo: prendi(/riposo\s*(\d+)/i), cottura: prendi(/cottura\s*(\d+)/i) };
+          } else if (chiave === "abbinamenti" || chiave === "possibili abbinamenti") r.abbinamenti = v;
+          else if (chiave === "note") r.note = v;
+          return;
+        }
+        if (sezione === "ingredienti" && /^[-•*]/.test(l)) {
+          const parti = l.replace(/^[-•*]\s*/, "").split("|").map(x => x.trim());
+          const x = { nome: parti[0] || "", g: null, occhio: false, nuovo: null };
+          const q = (parti[1] || "").toLowerCase();
+          if (/occhio|q\.?\s*b/.test(q)) { x.occhio = true; const n = q.match(/(\d+(?:[.,]\d+)?)\s*(g|ml)?/); if (n) x.g = num(n[1]); }
+          else {
+            const n = q.match(/(\d+(?:[.,]\d+)?)\s*(g|gr|grammi|ml)?\b/);
+            if (n && (n[2] || /^\s*\d+(?:[.,]\d+)?\s*$/.test(q))) x.g = num(n[1]);
+            else if (q) r.avvisi.push(`“${x.nome}”: quantità “${parti[1]}” non in grammi, scrivila tu`);
+          }
+          const nv = (parti[2] || "").match(/nuovo\s*:\s*(.*)$/i);
+          if (nv) {
+            const s = nv[1];
+            const val = re => { const y = s.match(re); return y ? num(y[1]) : null; };
+            const gruppo = (s.split(",")[0] || "").trim();
+            x.nuovo = { gruppo: GRUPPI_ALIM.find(g => normNome(g) === normNome(gruppo)) || "Altro", kcal: val(/(\d+(?:[.,]\d+)?)\s*kcal/i), p: val(/\bP\s*(\d+(?:[.,]\d+)?)/), c: val(/\bC\s*(\d+(?:[.,]\d+)?)/), g: val(/\bG\s*(\d+(?:[.,]\d+)?)/) };
+          }
+          if (x.nome) r.ingr.push(x);
+          return;
+        }
+        if (sezione === "procedimento") { const p = l.replace(/^(\d+[.)]|[-•*])\s*/, "").trim(); if (p) r.passaggi.push(p); return; }
+        if (sezione === "abbinamenti" || sezione === "possibili abbinamenti") { r.abbinamenti += (r.abbinamenti ? "\n" : "") + l; return; }
+        if (sezione === "note") { r.note += (r.note ? "\n" : "") + l; }
+      });
+      return r;
+    }).filter(r => r.nome || r.ingr.length);
+  }
+
+  function categoriaDaTesto(t) {
+    const [cn, sn] = String(t || "").split(">").map(x => normNome(x));
+    const c = cfgRic().categorie.find(k => normNome(k.nome) === cn);
+    if (!c) return { catId: null, subId: null };
+    const s = sn ? (c.sub || []).find(k => normNome(k.nome) === sn) : null;
+    return { catId: c.id, subId: s ? s.id : null };
+  }
+
+  function importaDaClaude() {
+    apriScheda(`<h3>Importa da Claude</h3>
+      <p class="muted small" style="margin:-6px 0 8px">Incolla qui la ricetta (o più ricette) che Claude ti ha scritto nel formato dell'app.</p>
+      <textarea id="icTesto" rows="10" placeholder="#RICETTA&#10;nome: …"></textarea>
+      <p class="muted small" id="icMsg" style="margin:6px 2px 0"></p>
+      <div class="azioni"><button class="btn" id="icCopia">Copia dati per Claude</button><button class="btn primario" id="icLeggi">Leggi</button></div>`, (s, chiudi) => {
+      $("#icCopia", s).onclick = copiaPerClaude;
+      $("#icLeggi", s).onclick = () => {
+        const lette = leggiRicetteClaude($("#icTesto", s).value);
+        if (!lette.length) { $("#icMsg", s).textContent = "Non trovo nessuna ricetta: controlla che ci siano #RICETTA e le righe “nome:” e “ingredienti:”."; return; }
+        chiudi();
+        setTimeout(() => abbinaIngredienti(lette, 0), 60);
+      };
+    });
+  }
+
+  /* Per ogni ricetta letta: abbina gli ingredienti al catalogo, poi apre la scheda ricetta precompilata */
+  function abbinaIngredienti(lette, indice) {
+    const r = lette[indice]; if (!r) return;
+    const scelte = r.ingr.map(x => {
+      const esatto = alimenti.find(a => normNome(a.nome) === normNome(x.nome));
+      if (esatto) return { alimId: esatto.id, modo: "auto" };
+      const cand = candidatiAlimento(x.nome, 1)[0];
+      if (cand && !x.nuovo && punteggioAlimento(cand, x.nome) >= 20) return { alimId: cand.id, modo: "proposto" };
+      return { alimId: null, modo: "nuovo" };
+    });
+    apriScheda(`<h3>${esc(r.nome || "Ricetta senza nome")}</h3>
+      <p class="muted small" style="margin:-6px 0 8px">${lette.length > 1 ? `Ricetta ${indice + 1} di ${lette.length} · ` : ""}Controlla gli ingredienti: verde = trovato nel catalogo, giallo = da confermare, rosa = da creare.</p>
+      ${r.avvisi.length ? `<p class="fonte-valori">${r.avvisi.map(esc).join("<br>")}</p>` : ""}
+      <div id="abLista"></div>
+      <div class="azioni"><button class="btn" id="abAnnulla">Annulla</button><button class="btn primario" id="abAvanti">Avanti</button></div>`, (s, chiudi) => {
+      const disegna = () => {
+        $("#abLista", s).innerHTML = r.ingr.map((x, i) => {
+          const sc = scelte[i], al = sc.alimId && alimenti.find(a => a.id === sc.alimId);
+          const q = x.occhio ? "a occhio" + (x.g ? ` ~${x.g} g` : "") : (x.g != null ? x.g + " g" : "quantità da scrivere");
+          const stato = al ? (sc.modo === "auto" ? "ok" : "forse") : "nuovo";
+          return `<div class="ab-riga ${stato}" data-i="${i}">
+            <div class="ab-testo"><b>${esc(x.nome)}</b> <span class="muted small">${esc(q)}</span>
+              <div class="small">${al ? `→ ${esc(al.nome)}` : x.nuovo ? `→ nuovo alimento (valori di Claude: ${x.nuovo.kcal ?? "?"} kcal · P ${x.nuovo.p ?? "?"} · C ${x.nuovo.c ?? "?"} · G ${x.nuovo.g ?? "?"})` : "→ nuovo alimento: dovrai scrivere i valori"}</div></div>
+            <div class="ab-azioni"><button type="button" class="btn piccolo" data-cambia="${i}">Cambia</button>${al ? "" : `<button type="button" class="btn piccolo primario" data-crea="${i}">Crea</button>`}</div></div>`;
+        }).join("") || `<p class="muted">Nessun ingrediente nella ricetta.</p>`;
+        s.querySelectorAll("[data-cambia]").forEach(b => b.onclick = () => { const i = Number(b.dataset.cambia); scegliAlimento(r.ingr[i].nome, al => { if (al) { scelte[i] = { alimId: al.id, modo: "auto" }; disegna(); } }); });
+        s.querySelectorAll("[data-crea]").forEach(b => b.onclick = () => creaDa(Number(b.dataset.crea)));
+      };
+      const creaDa = i => {
+        const x = r.ingr[i], nv = x.nuovo || {};
+        formAlimento(null, { nome: x.nome, prefill: { nome: x.nome, kcal: nv.kcal, p: nv.p, c: nv.c, g: nv.g, gruppo: nv.gruppo, fonte: x.nuovo ? "claude" : "" }, onSalvato: al => { scelte[i] = { alimId: al.id, modo: "auto" }; disegna(); } });
+      };
+      disegna();
+      $("#abAnnulla", s).onclick = chiudi;
+      $("#abAvanti", s).onclick = () => {
+        const mancanti = scelte.map((c, i) => c.alimId ? -1 : i).filter(i => i >= 0);
+        if (mancanti.length) { toast(`Prima crea o abbina: ${mancanti.map(i => r.ingr[i].nome).join(", ")}`); return; }
+        const cat = categoriaDaTesto(r.categoria);
+        const cfg = JSON.parse(JSON.stringify(cfgRic()));
+        let cfgCambiata = false;
+        const etichette = r.etichette.map(n => {
+          let e = cfg.etichette.find(k => normNome(k.nome) === normNome(n));
+          if (!e) { e = { id: nuovoIdBreve(), nome: n }; cfg.etichette.push(e); cfgCambiata = true; }
+          return e.id;
+        });
+        const dati = { nome: r.nome, tipo: "piatto", catId: cat.catId, subId: cat.subId, etichette, tempi: r.tempi,
+          ingr: r.ingr.map((x, i) => ({ alimId: scelte[i].alimId, g: x.g, occhio: x.occhio })), passaggi: r.passaggi, abbinamenti: r.abbinamenti, note: r.note, voto: 0 };
+        chiudi();
+        const apri = () => formRicetta(dati, false, () => { if (lette[indice + 1]) setTimeout(() => abbinaIngredienti(lette, indice + 1), 80); });
+        if (cfgCambiata) salvaConfigRicette(cfg).then(apri, errore); else setTimeout(apri, 60);
+        if (r.categoria && !cat.catId) toast(`Categoria “${r.categoria}” non trovata: sceglila tu`);
+      };
     });
   }
 
