@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.13.0";
+  const VERSIONE_APP = "0.14.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -747,6 +747,7 @@
       <div class="campo"><span>I valori sono riferiti all'alimento</span><div class="scelta" id="aStato"><button type="button" data-v="crudo">Crudo</button><button type="button" data-v="cotto">Cotto</button><button type="button" data-v="—">Pronto</button></div></div>
       <p class="muted small" style="margin:4px 2px 8px">Valori per 100 g, come nella tabella dell'etichetta. Carboidrati: quelli totali, senza le fibre.</p>
       <div class="azioni-valori">
+        <button type="button" class="btn primario" id="aProponi">🔎 Proponi valori</button>
         <button type="button" class="btn" id="aScan">📷 Codice a barre</button>
         <label class="btn" id="aFotoBtn">🖼 Foto tabella<input type="file" id="aFoto" accept="image/*" capture="environment" hidden></label>
       </div>
@@ -787,6 +788,15 @@
         if (v.nome && (sovrascriviNome || !$("#aNome", s).value.trim())) $("#aNome", s).value = v.nome;
         stima();
       };
+      $("#aProponi", s).onclick = () => proponiValori($("#aNome", s).value.trim(), v => {
+        riempi(v, false);
+        if (nuovo && v.gruppo) $("#aGruppo", s).value = v.gruppo;
+        if (nuovo && v.stato) { stato = v.stato; scelta($("#aStato", s), stato, x => stato = x); }
+        if (v.occhio != null && !$("#aOcchio", s).value.trim()) $("#aOcchio", s).value = v.occhio;
+        if (v.codice && !codice) { codice = v.codice; const ec = $("#aCodice", s); ec.hidden = false; ec.textContent = "Codice a barre: " + v.codice; }
+        if (v.note && !$("#aNote", s).value.trim()) $("#aNote", s).value = v.note;
+        fonte(v.fonte === "off" ? `Valori di “${v.nome}” da Open Food Facts: controlla che corrispondano al tuo prodotto.` : `Valori indicativi di “${v.nome}” dalla banca dati generica: correggili se hai l'etichetta.`);
+      });
       $("#aScan", s).onclick = async () => {
         const c = await window.APValori.scansiona();
         if (!c) return;
@@ -872,6 +882,48 @@
       $("#sCerca", s).oninput = disegna; disegna();
       $("#sAnnulla", s).onclick = chiudi;
       $("#sNuovo", s).onclick = () => { const n = $("#sCerca", s).value.trim(); chiudi(); formAlimento(null, { nome: n, onSalvato: onScelta }); };
+    });
+  }
+
+  /* Proponi valori: banca dati generica (dentro l'app) + prodotti di marca su Open Food Facts */
+  function proponiValori(nomeIniziale, onScelta) {
+    const generici = () => (window.AP_ALIMENTI_BASE || []).concat(window.AP_BANCA_DATI || [])
+      .map(r => ({ nome: r[0], kcal: r[1], p: r[2], c: r[3], g: r[4], gruppo: r[5], stato: r[6], occhio: r[7], note: r[8] || "", fonte: "banca" }));
+    let offRis = null, offStato = "";
+    apriScheda(`<h3>Proponi valori</h3>
+      <p class="muted small" style="margin:-6px 0 8px">Valori per 100 g. Scegli quello che corrisponde meglio: potrai correggerlo prima di salvare.</p>
+      <input class="cerca" id="pvCerca" type="search" placeholder="es. finocchio, quinoa, sgombro…" value="${esc(nomeIniziale || "")}" autocomplete="off" style="background:#f4f0ff">
+      <h2 class="gruppo">Alimenti generici</h2><div id="pvGen"></div>
+      <h2 class="gruppo">Prodotti di marca</h2><div id="pvOff"></div>
+      <div class="azioni"><button class="btn" id="pvAnnulla">Annulla</button></div>`, (s, chiudi) => {
+      const riga = (v, i, tipo) => `<div class="riga"><div class="info"><button class="apri" data-${tipo}="${i}"><div class="nome" style="white-space:normal">${esc(v.nome)}${v.stato === "cotto" ? ` <span class="tag">cotto</span>` : ""}</div>
+        <div class="sotto macro-riga"><span><b>${fmtN(v.kcal)}</b> kcal</span><span>P ${fmtN(v.p)}</span><span>C ${fmtN(v.c)}</span><span>G ${fmtN(v.g)}</span>${v.quantita ? `<span>${esc(v.quantita)}</span>` : ""}</div></button></div></div>`;
+      let gen = [];
+      const disegnaGen = () => {
+        const q = $("#pvCerca", s).value.trim();
+        gen = q ? generici().map(v => [v, punteggioAlimento(v, q)]).filter(([, k]) => k > 0).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([v]) => v) : [];
+        $("#pvGen", s).innerHTML = !q ? `<p class="muted small">Scrivi il nome dell'alimento.</p>` : gen.length ? `<div class="lista" style="box-shadow:none;background:#f8f5ff">${gen.map((v, i) => riga(v, i, "gen")).join("")}</div>` : `<p class="muted small">Nessun alimento generico con questo nome.</p>`;
+        s.querySelectorAll("[data-gen]").forEach(b => b.onclick = () => { chiudi(); onScelta(gen[Number(b.dataset.gen)]); });
+      };
+      const disegnaOff = () => {
+        const box = $("#pvOff", s);
+        if (offStato === "carico") { box.innerHTML = `<p class="muted small">Cerco su Open Food Facts…</p>`; return; }
+        if (offStato && offStato !== "ok") { box.innerHTML = `<p class="muted small">${esc(offStato)}</p><button type="button" class="btn" id="pvOffBtn" style="width:100%">Riprova</button>`; }
+        else if (offRis) box.innerHTML = offRis.length ? `<div class="lista" style="box-shadow:none;background:#f8f5ff">${offRis.map((v, i) => riga(v, i, "off")).join("")}</div>` : `<p class="muted small">Nessun prodotto trovato. Prova con il nome scritto sulla confezione o con la marca.</p><button type="button" class="btn" id="pvOffBtn" style="width:100%">Cerca di nuovo</button>`;
+        else box.innerHTML = `<button type="button" class="btn" id="pvOffBtn" style="width:100%">Cerca su Open Food Facts</button><p class="muted small" style="margin:6px 2px 0">Per i prodotti confezionati: aggiungi la marca per trovare quello giusto.</p>`;
+        const b = $("#pvOffBtn", s); if (b) b.onclick = cercaOff;
+        s.querySelectorAll("[data-off]").forEach(x => x.onclick = () => { chiudi(); onScelta(Object.assign({ fonte: "off", stato: "—" }, offRis[Number(x.dataset.off)])); });
+      };
+      const cercaOff = async () => {
+        const q = $("#pvCerca", s).value.trim(); if (!q) { toast("Scrivi cosa cercare"); return; }
+        offStato = "carico"; disegnaOff();
+        try { offRis = await window.APValori.cercaOFFNome(q); offStato = "ok"; } catch (e) { offRis = null; offStato = e.message; }
+        disegnaOff();
+      };
+      $("#pvCerca", s).oninput = () => { disegnaGen(); offRis = null; offStato = ""; disegnaOff(); };
+      $("#pvAnnulla", s).onclick = chiudi;
+      disegnaGen(); disegnaOff();
+      if (!nomeIniziale) setTimeout(() => $("#pvCerca", s).focus(), 60);
     });
   }
 

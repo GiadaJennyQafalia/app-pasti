@@ -80,7 +80,12 @@
     if (!r.ok) throw new Error("Open Food Facts non risponde (" + r.status + ")");
     const j = await r.json();
     if (!j || j.status !== 1 || !j.product) return null;
-    const p = j.product, n = p.nutriments || {};
+    return daProdottoOFF(j.product);
+  }
+
+  /* Trasforma un prodotto di Open Food Facts nei valori per 100 g dell'app */
+  function daProdottoOFF(p) {
+    const n = p.nutriments || {};
     const val = k => { const v = n[k]; return v === undefined || v === null || v === "" ? null : Math.round(Number(v) * 10) / 10; };
     let kcal = val("energy-kcal_100g");
     if (kcal == null && val("energy_100g") != null && (n.energy_unit || "kJ") === "kJ") kcal = Math.round(val("energy_100g") / 4.184);
@@ -88,11 +93,24 @@
     const marca = (p.brands || "").split(",")[0].trim();
     const nome = [nomeBase, marca && !nomeBase.toLowerCase().includes(marca.toLowerCase()) ? marca : ""].filter(Boolean).join(" ");
     return {
-      nome, quantita: p.quantity || "",
+      nome, marca, codice: p.code || "", quantita: p.quantity || "",
       kcal: kcal == null ? null : Math.round(kcal),
       p: val("proteins_100g"), c: val("carbohydrates_100g"), g: val("fat_100g"),
       completo: [kcal, val("proteins_100g"), val("carbohydrates_100g"), val("fat_100g")].every(x => x != null)
     };
+  }
+
+  /* Ricerca per nome (prodotti di marca): restituisce solo quelli con almeno qualche valore */
+  async function cercaOFFNome(testo) {
+    const q = String(testo || "").trim(); if (!q) return [];
+    const url = "https://world.openfoodfacts.org/cgi/search.pl?search_simple=1&action=process&json=1&page_size=20&lc=it&search_terms=" + encodeURIComponent(q) +
+      "&fields=code,product_name,product_name_it,generic_name_it,brands,quantity,nutriments";
+    let r;
+    try { r = await fetch(url, { headers: { Accept: "application/json" } }); }
+    catch (e) { throw new Error("Open Food Facts non risponde: controlla internet"); }
+    if (!r.ok) throw new Error("Open Food Facts non risponde (" + r.status + ")");
+    const j = await r.json();
+    return (j.products || []).map(daProdottoOFF).filter(x => x.nome && [x.kcal, x.p, x.c, x.g].some(v => v != null)).slice(0, 15);
   }
 
   /* ---------- Foto della tabella (OCR) ---------- */
@@ -166,5 +184,5 @@
     };
   }
 
-  window.APValori = { scansiona, cercaOFF, leggiFoto, estraiValori, codiceValido, esc };
+  window.APValori = { scansiona, cercaOFF, cercaOFFNome, leggiFoto, estraiValori, codiceValido, esc };
 })();
