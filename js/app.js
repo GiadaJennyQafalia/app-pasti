@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.16.1";
+  const VERSIONE_APP = "0.17.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -20,7 +20,7 @@
 
   let sb = null, store = null, utente = null, casa = null;
   let prodotti = [], extra = [], prep = [], alimenti = [], pasti = {}, prom = [], varianti = [], ricette = [];
-  let catAperta = null, cercaRicette = "", filtroEtichetta = "", configRicette = null;
+  let catAperta = null, cercaRicette = "", filtroEtichetta = "", configRicette = null, configStime = null;
   let config = {}, routine = {};
   let vistaPasti = "principali";
   let lunediVisto = null;
@@ -138,12 +138,94 @@
     if (pasto === "cena" && d.getDay() === 6) return "Pizza";
     if (pasto === "pranzo") {
       const ieri = isoData(piuGiorni(d, -1));
-      const ricIeri = (pasti[ieri] || {}).cena_ric;
-      if (ricIeri && (!((ricIeri.extraG || 0) + (ricIeri.extraF || 0)) || ricIeri.dest !== "domani")) return "";
-      const c = (pasti[ieri] || {}).cena || (new Date(ieri + "T12:00:00").getDay() === 6 ? "Pizza" : "");
+      const pi = piattiDi(ieri, "cena");
+      if (pi.some(x => x.tipo === "ric")) return "";   // con le ricette gli avanzi si decidono nella cena
+      const c = pi.filter(x => x.tipo === "testo").map(nomePiatto).join(" + ");   // stime (pizza, fuori, asporto): niente avanzi
       if (c) return "avanzo: " + c;
     }
     return "";
+  }
+
+  /* ---------- PIATTI DI UN PASTO ----------
+     Ogni pasto (pranzo/cena) ha una lista "<pasto>_piatti" di voci:
+       {tipo:"ric", ricId, ingr, pG, pF, extraG, extraF}   ricetta con porzioni e copia modificabile
+       {tipo:"stima", stima:"pizza"|"fuori"|"asporto", nome, G:{kcal,p,c,g}, F:{…}}
+       {tipo:"testo", nome}                                scritto a mano (non conta nei macro)
+       {tipo:"avanzo", da:"iso|pasto", ricId, ingr, nome, pG, pF}   avanzo di un altro pasto
+     "<pasto>_dest" {dest, destGiorno, destPasto} = dove vanno gli avanzi. "<pasto>" resta il nome da mostrare.
+     I pasti salvati prima della 0.17 (<pasto>_ric, <pasto>_da) vengono convertiti al volo. */
+  const domaniDi = iso => isoData(piuGiorni(new Date(iso + "T12:00:00"), 1));
+  function piattiDi(iso, pasto) {
+    const c = pasti[iso] || {};
+    if (Array.isArray(c[pasto + "_piatti"])) return c[pasto + "_piatti"];
+    const r = c[pasto + "_ric"], da = c[pasto + "_da"];
+    if (da) {
+      const [sIso, sPasto] = da.split("|");
+      const sr = (pasti[sIso] || {})[sPasto + "_ric"];
+      const m = /G(\d+)\s*F(\d+)/.exec(c["nota_" + pasto] || "");
+      return [{ tipo: "avanzo", da, ricId: sr ? sr.ricId : null, ingr: sr ? sr.ingr || null : null, nome: String(c[pasto] || "").replace(/^Avanzo:\s*/i, ""), pG: sr ? sr.extraG || 0 : m ? Number(m[1]) : 0, pF: sr ? sr.extraF || 0 : m ? Number(m[2]) : 0 }];
+    }
+    if (r) return [{ tipo: "ric", ricId: r.ricId, ingr: r.ingr || null, pG: r.pG ?? 1, pF: r.pF ?? 1, extraG: r.extraG || 0, extraF: r.extraF || 0 }];
+    if (c[pasto]) return [{ tipo: "testo", nome: c[pasto] }];
+    return [];
+  }
+  function destDi(iso, pasto) {
+    const c = pasti[iso] || {};
+    const d = c[pasto + "_dest"] || c[pasto + "_ric"] || {};
+    return { dest: d.dest || "domani", destGiorno: d.destGiorno || domaniDi(iso), destPasto: d.destPasto || "pranzo" };
+  }
+  function nomeRic(id, riserva) { const r = ricette.find(y => y.id === id); return r ? r.nome : (riserva || "ricetta eliminata"); }
+  function nomePiatto(x) {
+    if (x.tipo === "ric") return nomeRic(x.ricId, x.nome);
+    if (x.tipo === "avanzo") return "Avanzo: " + (x.ricId ? nomeRic(x.ricId, x.nome) : x.nome);
+    return x.nome || "";
+  }
+  const nomeCella = piatti => piatti.map(nomePiatto).filter(Boolean).join(" + ");
+  const extraDi = x => x.tipo === "ric" ? (x.extraG || 0) + (x.extraF || 0) : 0;
+  /* Quello che un pasto "manda" come avanzi: se non cambia, non tocco le altre celle né il freezer */
+  const firmaAvanzi = (piatti, dest) => {
+    const l = piatti.filter(x => extraDi(x)).map(x => [x.ricId, x.extraG || 0, x.extraF || 0, x.ingr || null]);
+    return l.length ? JSON.stringify([l, dest.dest, dest.dest === "giorno" ? [dest.destGiorno, dest.destPasto] : null]) : "";
+  };
+  function cellaAvanzi(iso, pasto, dest) {
+    if (dest.dest === "freezer") return null;
+    const c = dest.dest === "domani" ? [domaniDi(iso), "pranzo"] : [dest.destGiorno, dest.destPasto];
+    return c[0] === iso && c[1] === pasto ? null : c;   // mai in sé stesso
+  }
+  async function scriviPiatti(iso, pasto, piatti, extraPatch = {}) {
+    const patch = Object.assign({ [pasto]: nomeCella(piatti), [pasto + "_piatti"]: piatti, [pasto + "_ric"]: null, [pasto + "_da"]: null }, extraPatch);
+    if ((pasti[iso] || {})[pasto + "_da"]) patch["nota_" + pasto] = "";   // nei vecchi avanzi la nota era "G1 F1": ora sta nel piatto
+    await store.collection("pasti").doc(iso).update(patch);
+  }
+  async function cambiaPranzoPronto(nome, delta) {
+    const n = "Pranzo pronto: " + nome, p = prep.find(x => x.nome === n);
+    if (p) await store.collection("preparazioni").doc(p.id).update(delta > 0 ? { qta: (Number(p.qta) || 0) + delta, fatto: oggiISO() } : { qta: Math.max(0, (Number(p.qta) || 0) + delta) });
+    else if (delta > 0) await store.collection("preparazioni").add({ nome: n, luogo: "freezer", unita: "porzioni", qta: delta, soglia: null, resa: null, fatto: oggiISO(), note: "Avanzi dalla settimana" });
+  }
+  async function togliAvanziDi(iso, pasto, piatti, dest) {
+    const conExtra = piatti.filter(extraDi); if (!conExtra.length) return;
+    if (dest.dest === "freezer") { for (const x of conExtra) await cambiaPranzoPronto(nomePiatto(x), -extraDi(x)); return; }
+    const cel = cellaAvanzi(iso, pasto, dest); if (!cel) return;
+    const chiave = iso + "|" + pasto, prima = piattiDi(cel[0], cel[1]);
+    if (!prima.some(x => x.tipo === "avanzo" && x.da === chiave)) return;
+    await scriviPiatti(cel[0], cel[1], prima.filter(x => !(x.tipo === "avanzo" && x.da === chiave)), { [cel[1] + "_dest"]: destDi(cel[0], cel[1]) });
+  }
+  async function mettiAvanziDi(iso, pasto, piatti, dest) {
+    const conExtra = piatti.filter(extraDi); if (!conExtra.length) return;
+    if (dest.dest === "freezer") { for (const x of conExtra) await cambiaPranzoPronto(nomePiatto(x), extraDi(x)); return; }
+    const cel = cellaAvanzi(iso, pasto, dest); if (!cel) return;
+    const chiave = iso + "|" + pasto;
+    const nuovi = conExtra.map(x => ({ tipo: "avanzo", da: chiave, ricId: x.ricId, ingr: x.ingr || null, nome: nomeRic(x.ricId), pG: x.extraG || 0, pF: x.extraF || 0 }));
+    const prima = piattiDi(cel[0], cel[1]).filter(x => !(x.tipo === "avanzo" && x.da === chiave));
+    await scriviPiatti(cel[0], cel[1], nuovi.concat(prima), { [cel[1] + "_dest"]: destDi(cel[0], cel[1]) });
+  }
+  /* Salva i piatti di un pasto e sposta gli avanzi solo se sono cambiati */
+  async function salvaPasto(iso, pasto, piatti, dest) {
+    const primaP = piattiDi(iso, pasto), primaD = destDi(iso, pasto);
+    const cambiati = firmaAvanzi(primaP, primaD) !== firmaAvanzi(piatti, dest);
+    if (cambiati) await togliAvanziDi(iso, pasto, primaP, primaD);
+    await scriviPiatti(iso, pasto, piatti, { [pasto + "_dest"]: dest });
+    if (cambiati) await mettiAvanziDi(iso, pasto, piatti, dest);
   }
 
   function renderSettimana() {
@@ -153,11 +235,16 @@
     const fmt = d => d.toLocaleDateString("it-IT", { day: "numeric", month: "short" });
     const giorni = [...Array(7)].map((_, i) => piuGiorni(lunediVisto, i));
     const cella = (iso, pasto) => {
-      const v = (pasti[iso] || {})[pasto] || "";
-      const nota = (pasti[iso] || {})["nota_" + pasto] || "";
+      const c = pasti[iso] || {};
+      const piatti = piattiDi(iso, pasto);
+      const v = nomeCella(piatti);
+      const nota = Array.isArray(c[pasto + "_piatti"]) || !c[pasto + "_da"] ? c["nota_" + pasto] || "" : "";
       const ip = ipotesi(iso, pasto);
-      const ric = (pasti[iso] || {})[pasto + "_ric"];
-      const testo = v ? esc(v) + (ric ? `<span class="nota">🍽${ric.ingr ? "✏️" : ""} G${ric.pG} F${ric.pF}${ric.extraG || ric.extraF ? ` · +${(ric.extraG || 0) + (ric.extraF || 0)} avanzi` : ""}</span>` : "") : ip ? `<span class="ipotesi">${esc(ip)}</span>` : `<span class="vuota">+</span>`;
+      const extra = piatti.reduce((t, x) => t + extraDi(x), 0);
+      const icone = piatti.map(x => x.tipo === "ric" ? "🍽" + (x.ingr ? "✏️" : "") : x.tipo === "stima" ? (STIME_BASE[x.stima] || { icona: "≈" }).icona : x.tipo === "avanzo" ? "↩" : "").join("");
+      const unico = piatti.length === 1 && (piatti[0].tipo === "ric" || piatti[0].tipo === "avanzo") ? ` G${piatti[0].pG} F${piatti[0].pF}` : "";
+      const sotto = icone || extra ? `<span class="nota">${icone}${unico}${extra ? ` · +${extra} ${extra === 1 ? "avanzo" : "avanzi"}` : ""}</span>` : "";
+      const testo = v ? esc(v) + sotto : ip ? `<span class="ipotesi">${esc(ip)}</span>` : `<span class="vuota">+</span>`;
       return `<div class="cella${iso === oggi ? " oggi" : ""}" data-giorno="${iso}" data-pasto="${pasto}">${testo}${nota ? `<span class="nota">${esc(nota)}</span>` : ""}</div>`;
     };
     const cellaFissa = (iso, slot) => {
@@ -316,34 +403,97 @@
     });
   }
 
-  function formPasto(iso, pasto, forzaTesto = false) {
-    const ricAtt = (pasti[iso] || {})[pasto + "_ric"];
-    if (ricAtt && !forzaTesto) { const r = ricette.find(x => x.id === ricAtt.ricId); if (r) return formRicettaPasto(iso, pasto, r, ricAtt); }
-    const d = new Date(iso + "T12:00:00");
-    const titolo = `${pasto === "pranzo" ? "Pranzo" : "Cena"} · ${d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" })}`;
-    const att = pasti[iso] || {};
+  /* ---------- SCHEDA DEL PASTO: lista dei piatti ---------- */
+  const titoloPasto = (iso, pasto) => `${pasto === "pranzo" ? "Pranzo" : "Cena"} · ${new Date(iso + "T12:00:00").toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" })}`;
+  const giornoBreve = iso => new Date(iso + "T12:00:00").toLocaleDateString("it-IT", { weekday: "short", day: "numeric" });
+  const riapriPasto = (iso, pasto) => setTimeout(() => formPasto(iso, pasto), 60);
+  const destHtml = st => `<div class="campo" id="rDest"><span>Gli avanzi vanno</span>
+        <div class="scelta" id="rDestScelta"><button type="button" data-v="domani">Pranzo di domani</button><button type="button" data-v="giorno">Un altro giorno</button><button type="button" data-v="freezer">Freezer</button></div>
+        <div class="due" id="rGiorno" style="margin-top:8px"><input type="date" id="rGData" value="${esc(st.destGiorno)}"><select id="rGPasto"><option value="pranzo">Pranzo</option><option value="cena">Cena</option></select></div>
+      </div>`;
+
+  function formPasto(iso, pasto) {
     const ip = ipotesi(iso, pasto);
+    const att = pasti[iso] || {};
+    const S = stimeConfig();
+    const notaIniz = Array.isArray(att[pasto + "_piatti"]) || !att[pasto + "_da"] ? att["nota_" + pasto] || "" : "";   // nei vecchi avanzi la nota era "G1 F1"
     apriScheda(`
-      <h3 style="text-transform:none">${esc(titolo)}</h3>
-      ${ricette.some(r => r.tipo !== "preparazione") ? `<button class="btn primario" id="mRicetta" style="width:100%;margin-bottom:12px">🍽 Scegli una ricetta (con porzioni)</button>` : ""}
-      <label class="campo"><span>Oppure scrivi il piatto</span><input id="mPiatto" value="${esc(att[pasto] || "")}" placeholder="${esc(ip || "es. Pasta zucca e ceci")}" autocomplete="off"></label>
-      <label class="campo"><span>Nota (facoltativa)</span><input id="mNota" value="${esc(att["nota_" + pasto] || "")}" placeholder="es. porzione extra per domani" autocomplete="off"></label>
-      ${ip ? `<p class="muted small" style="margin:-4px 0 8px">Se lo lasci vuoto vale: ${esc(ip)}</p>` : ""}
-      <div class="campo"><span>Promemoria per questo piatto (alle 20:00)</span>
+      <h3 style="text-transform:none">${esc(titoloPasto(iso, pasto))}</h3>
+      <div id="pLista"></div>
+      <div class="piatti-agg">
+        ${ricette.some(r => r.tipo !== "preparazione") ? `<button type="button" class="btn primario" id="pRic">+ Ricetta</button>` : ""}
+        <button type="button" class="btn" id="pStima">+ Stima</button>
+        <button type="button" class="btn" id="pTesto">+ A mano</button>
+      </div>
+      <div id="pIp"></div>
+      ${destHtml(destDi(iso, pasto))}
+      <label class="campo"><span>Nota (facoltativa)</span><input id="mNota" value="${esc(notaIniz)}" placeholder="es. porzione extra per domani" autocomplete="off"></label>
+      <div class="campo"><span>Promemoria per questo pasto (alle 20:00)</span>
         <div class="scelta"><button type="button" id="mScong">Scongela la sera prima</button><button type="button" id="mMarina">Marina la sera prima</button><button type="button" id="mAmmollo">Ammollo la sera prima</button></div></div>
       <div class="azioni">
         <button class="btn" id="mSvuota">Svuota</button>
-        <button class="btn primario" id="mSalva">Salva</button>
+        <button class="btn primario" id="mFatto">Fatto</button>
       </div>`, (s, chiudi) => {
-      const br = $("#mRicetta", s); if (br) br.onclick = () => { chiudi(); sceltaRicetta(r => formRicettaPasto(iso, pasto, r, null)); };
-      const salva = async (piatto, nota) => {
-        const patch = {}; patch[pasto] = piatto; patch["nota_" + pasto] = nota; patch[pasto + "_ric"] = null;
-        try { if (ricAtt) await togliAvanzi(iso, pasto, ricAtt); await store.collection("pasti").doc(iso).update(patch); chiudi(); } catch (e) { errore(e); }
+      let occupato = false;
+      const salva = async (piatti, dest) => {
+        if (occupato) return; occupato = true;
+        try { await salvaPasto(iso, pasto, piatti, dest || destDi(iso, pasto)); } catch (e) { errore(e); }
+        occupato = false; disegna();
       };
-      $("#mSalva", s).onclick = () => salva($("#mPiatto", s).value.trim(), $("#mNota", s).value.trim());
-      $("#mPiatto", s).onkeydown = e => { if (e.key === "Enter") $("#mSalva", s).click(); };
-      $("#mSvuota", s).onclick = () => salva("", "");
-      const piattoOra = () => $("#mPiatto", s).value.trim() || att[pasto] || "il piatto di " + (pasto === "pranzo" ? "pranzo" : "cena");
+      const copiaPiatti = () => JSON.parse(JSON.stringify(piattiDi(iso, pasto)));
+      const disegna = () => {
+        const piatti = piattiDi(iso, pasto);
+        $("#pLista", s).innerHTML = piatti.length ? `<div class="lista piatti" style="box-shadow:none;background:#F6F1E8">${piatti.map((x, i) => {
+          let ic = "", sotto = "", btn = `<button type="button" class="btn piccolo" data-pvia="${i}" aria-label="Togli">✕</button>`;
+          if (x.tipo === "ric") {
+            const r = ricette.find(y => y.id === x.ricId);
+            const rr = r ? (x.ingr ? Object.assign({}, r, { ingr: x.ingr }) : r) : null;
+            const kG = rr ? macroDi(righeRicetta(rr), "G").kcal : 0, kF = rr ? macroDi(righeRicetta(rr), "F").kcal : 0;
+            ic = "🍽"; sotto = `<span>Giada ${x.pG} · Francesco ${x.pF}</span>${extraDi(x) ? `<span class="tag">+${extraDi(x)} ${extraDi(x) === 1 ? "avanzo" : "avanzi"}</span>` : ""}${x.ingr ? `<span class="tag casa">✏️ modificata</span>` : ""}${kG ? `<span>≈ ${Math.round(kG)} · ${Math.round(kF)} kcal a porzione</span>` : ""}`;
+          } else if (x.tipo === "stima") {
+            ic = (S[x.stima] || {}).icona || "≈"; sotto = `<span>stima ≈ Giada ${Math.round((x.G || {}).kcal || 0)} · Francesco ${Math.round((x.F || {}).kcal || 0)} kcal</span>`;
+          } else if (x.tipo === "avanzo") {
+            const [dIso, dPasto] = String(x.da || "").split("|");
+            ic = "↩"; sotto = `<span>Giada ${x.pG} · Francesco ${x.pF}</span>${dIso ? `<span>${dPasto === "pranzo" ? "dal pranzo" : "dalla cena"} di ${esc(giornoBreve(dIso))}</span>` : ""}`;
+            btn = dIso ? `<button type="button" class="btn piccolo" data-pda="${i}">Apri</button>` : "";
+          } else { ic = "✍️"; sotto = `<span>a mano · non conta nei macro</span>`; }
+          return `<div class="riga"><div class="info"><button class="apri" data-pi="${i}"><div class="nome" style="white-space:normal">${ic} ${esc(nomePiatto(x))}</div><div class="sotto">${sotto}</div></button></div>${btn}</div>`;
+        }).join("")}</div>` : `<p class="muted small" style="margin:0 2px 4px">Ancora niente in questo pasto.</p>`;
+        $("#pIp", s).innerHTML = !piatti.length && ip ? `<p class="muted small" style="margin:0 2px 8px">Se lo lasci vuoto vale: ${esc(ip)}</p>${ip === "Pizza" ? `<button type="button" class="btn" id="pPizza" style="width:100%;margin-bottom:10px">🍕 Segna la pizza (stima)</button>` : ""}` : "";
+        const pp = $("#pPizza", s); if (pp) pp.onclick = () => { const p = S.pizza; salva([{ tipo: "stima", stima: "pizza", nome: p.nome, G: Object.assign({}, p.G), F: Object.assign({}, p.F) }]); };
+        $("#rDest", s).hidden = !piatti.some(extraDi);
+        $("#rGiorno", s).hidden = destDi(iso, pasto).dest !== "giorno";
+        s.querySelectorAll("[data-pi]").forEach(b => b.onclick = () => {
+          const i = Number(b.dataset.pi), x = piatti[i];
+          if (x.tipo === "avanzo") { const [dIso, dPasto] = String(x.da || "").split("|"); if (dIso) { chiudi(); riapriPasto(dIso, dPasto); } return; }
+          chiudi();
+          setTimeout(() => {
+            if (x.tipo === "ric") { const r = ricette.find(y => y.id === x.ricId); if (r) formRicettaPasto(iso, pasto, r, i); else formTestoPasto(iso, pasto, null); }
+            else if (x.tipo === "stima") formStima(iso, pasto, i);
+            else formTestoPasto(iso, pasto, i);
+          }, 60);
+        });
+        s.querySelectorAll("[data-pda]").forEach(b => b.onclick = () => { const [dIso, dPasto] = String(piatti[Number(b.dataset.pda)].da).split("|"); chiudi(); riapriPasto(dIso, dPasto); });
+        s.querySelectorAll("[data-pvia]").forEach(b => b.onclick = () => { const l = copiaPiatti(); l.splice(Number(b.dataset.pvia), 1); salva(l); });
+      };
+      disegna();
+      const st = destDi(iso, pasto);
+      $("#rGPasto", s).value = st.destPasto;
+      const leggiDest = dest => ({ dest, destGiorno: $("#rGData", s).value || domaniDi(iso), destPasto: $("#rGPasto", s).value });
+      let destOra = st.dest;
+      scelta($("#rDestScelta", s), destOra, v => { destOra = v; salva(copiaPiatti(), leggiDest(v)); });
+      $("#rGData", s).onchange = $("#rGPasto", s).onchange = () => salva(copiaPiatti(), leggiDest(destOra));
+      const br = $("#pRic", s); if (br) br.onclick = () => { chiudi(); sceltaRicetta(r => formRicettaPasto(iso, pasto, r, null)); };
+      $("#pStima", s).onclick = () => { chiudi(); setTimeout(() => formStima(iso, pasto, null), 60); };
+      $("#pTesto", s).onclick = () => { chiudi(); setTimeout(() => formTestoPasto(iso, pasto, null), 60); };
+      $("#mNota", s).onchange = async e => { try { await store.collection("pasti").doc(iso).update({ ["nota_" + pasto]: e.target.value.trim() }); } catch (er) { errore(er); } };
+      $("#mFatto", s).onclick = async () => { const n = $("#mNota", s); if (n.value.trim() !== notaIniz) await n.onchange({ target: n }); chiudi(); };
+      $("#mSvuota", s).onclick = async () => {
+        const restano = piattiDi(iso, pasto).filter(x => x.tipo === "avanzo");
+        if (!confirm(restano.length ? "Svuotare questo pasto? Gli avanzi che arrivano da altri pasti restano." : "Svuotare questo pasto?")) return;
+        try { await salvaPasto(iso, pasto, JSON.parse(JSON.stringify(restano)), destDi(iso, pasto)); await store.collection("pasti").doc(iso).update({ ["nota_" + pasto]: "" }); chiudi(); } catch (e) { errore(e); }
+      };
+      const piattoOra = () => nomeCella(piattiDi(iso, pasto)) || "il piatto di " + (pasto === "pranzo" ? "pranzo" : "cena");
       const crea = async (lista) => {
         try {
           for (const [tipo, giorniPrima] of lista) {
@@ -356,6 +506,109 @@
       $("#mScong", s).onclick = () => crea([["scongela", 1]]);
       $("#mMarina", s).onclick = () => crea([["scongela", 2], ["marina", 1]]);
       $("#mAmmollo", s).onclick = () => crea([["ammollo", 1]]);
+    });
+  }
+
+  /* Piatto scritto a mano */
+  function formTestoPasto(iso, pasto, idx) {
+    const piatti = JSON.parse(JSON.stringify(piattiDi(iso, pasto)));
+    const att = idx != null ? piatti[idx] : null;
+    apriScheda(`<h3 style="text-transform:none">${esc(titoloPasto(iso, pasto))}</h3>
+      <label class="campo"><span>Piatto scritto a mano</span><input id="tNome" value="${esc(att ? att.nome || "" : "")}" placeholder="es. Pasta zucca e ceci" autocomplete="off"></label>
+      <p class="muted small" style="margin:-4px 0 8px">Non conta nei macro: se vuoi contarlo usa una ricetta o una stima.</p>
+      <div class="azioni"><button class="btn" id="tIndietro">Indietro</button><button class="btn primario" id="tOk">Salva</button></div>
+      ${att ? `<button class="btn pericolo" id="tTogli" style="width:100%;margin-top:10px">Togli dal pasto</button>` : ""}`, (s, chiudi) => {
+      const inp = $("#tNome", s); inp.focus();
+      const fine = async l => { try { await salvaPasto(iso, pasto, l, destDi(iso, pasto)); chiudi(); riapriPasto(iso, pasto); } catch (e) { errore(e); } };
+      $("#tOk", s).onclick = () => { const n = inp.value.trim(); if (!n) return inp.focus(); if (att) att.nome = n; else piatti.push({ tipo: "testo", nome: n }); fine(piatti); };
+      inp.onkeydown = e => { if (e.key === "Enter") $("#tOk", s).click(); };
+      $("#tIndietro", s).onclick = () => { chiudi(); riapriPasto(iso, pasto); };
+      const tt = $("#tTogli", s); if (tt) tt.onclick = () => { piatti.splice(idx, 1); fine(piatti); };
+    });
+  }
+
+  /* ---------- STIME VELOCI (pizza, cena fuori, asporto) ---------- */
+  const STIME_BASE = {
+    pizza: { nome: "Pizza", icona: "🍕", G: { kcal: 840, p: 32, c: 115, g: 28 }, F: { kcal: 1232, p: 48, c: 170, g: 40 } },
+    fuori: { nome: "Cena fuori", icona: "🍴", G: { kcal: 882, p: 40, c: 95, g: 38 }, F: { kcal: 1268, p: 60, c: 140, g: 52 } },
+    asporto: { nome: "Asporto", icona: "🥡", G: { kcal: 835, p: 35, c: 95, g: 35 }, F: { kcal: 1230, p: 55, c: 140, g: 50 } }
+  };
+  function stimeConfig() {
+    const s = JSON.parse(JSON.stringify(STIME_BASE)), c = configStime || {};
+    for (const k in s) if (c[k]) { if (c[k].G) s[k].G = Object.assign({}, c[k].G); if (c[k].F) s[k].F = Object.assign({}, c[k].F); }
+    return s;
+  }
+  const MACRO_K = ["kcal", "p", "c", "g"];
+  const campiMacroHtml = (pre, st) => ["G", "F"].map(chi => `<div class="persona"><b>${chi === "G" ? "Giada" : "Francesco"}</b>
+      <div class="quattro">${MACRO_K.map(k => `<label><span>${k === "kcal" ? "kcal" : k.toUpperCase() + " g"}</span><input inputmode="decimal" data-mk="${pre}|${chi}|${k}" value="${Math.round(st[chi][k] || 0)}"></label>`).join("")}</div></div>`).join("");
+  /* kcal ⇄ P/C/G: scrivi le kcal e P/C/G si adattano in proporzione; cambi P/C/G e le kcal si ricalcolano */
+  function collegaCampiMacro(s, oggetti) {
+    const leggi = v => { const n = Number(String(v).replace(",", ".")); return isFinite(n) && n >= 0 ? n : 0; };
+    const campo = (pre, chi, k) => s.querySelector(`[data-mk="${pre}|${chi}|${k}"]`);
+    s.querySelectorAll("[data-mk]").forEach(inp => {
+      const [pre, chi, k] = inp.dataset.mk.split("|"), o = oggetti[pre][chi];
+      if (k === "kcal") inp.onfocus = () => { inp._rif = { p: o.p, c: o.c, g: o.g, kcal: 4 * o.p + 4 * o.c + 9 * o.g }; };
+      inp.oninput = () => {
+        const n = leggi(inp.value);
+        if (k === "kcal") {
+          const rif = inp._rif || { p: o.p, c: o.c, g: o.g, kcal: 4 * o.p + 4 * o.c + 9 * o.g };
+          if (rif.kcal > 0) ["p", "c", "g"].forEach(m => { o[m] = Math.round(rif[m] * n / rif.kcal); campo(pre, chi, m).value = o[m]; });
+          o.kcal = n;
+        } else { o[k] = n; o.kcal = Math.round(4 * o.p + 4 * o.c + 9 * o.g); campo(pre, chi, "kcal").value = o.kcal; }
+      };
+    });
+  }
+
+  function formStima(iso, pasto, idx) {
+    const piatti = JSON.parse(JSON.stringify(piattiDi(iso, pasto)));
+    const att = idx != null ? piatti[idx] : null;
+    const S = stimeConfig();
+    let tipo = att && S[att.stima] ? att.stima : "pizza";
+    const st = { x: { G: Object.assign({}, att ? att.G : S[tipo].G), F: Object.assign({}, att ? att.F : S[tipo].F) } };
+    apriScheda(`<h3 style="text-transform:none">${esc(titoloPasto(iso, pasto))}</h3>
+      <p style="margin:-6px 0 10px;font-weight:700;font-size:1.1rem">Stima veloce</p>
+      <div class="scelta" id="eTipo">${Object.entries(S).map(([k, v]) => `<button type="button" data-v="${k}">${v.icona} ${esc(v.nome)}</button>`).join("")}</div>
+      <label class="campo" style="margin-top:10px"><span>Nome</span><input id="eNome" value="${esc(att ? att.nome || "" : S[tipo].nome)}" autocomplete="off"></label>
+      <div id="eCampi"></div>
+      <p class="muted small" style="margin:0 2px 8px">Scrivi solo le kcal e P/C/G si adattano in proporzione; se cambi P/C/G le kcal si ricalcolano.</p>
+      <label class="spunta"><input type="checkbox" id="eRicorda"> <span>Usa questi valori come partenza per <b id="eTipoNome"></b></span></label>
+      <div class="azioni"><button class="btn" id="eIndietro">Indietro</button><button class="btn primario" id="eOk">Salva</button></div>
+      ${att ? `<button class="btn pericolo" id="eTogli" style="width:100%;margin-top:10px">Togli dal pasto</button>` : ""}`, (s, chiudi) => {
+      const campi = () => { $("#eCampi", s).innerHTML = campiMacroHtml("x", st.x); collegaCampiMacro(s, st); $("#eTipoNome", s).textContent = S[tipo].nome.toLowerCase(); };
+      campi();
+      scelta($("#eTipo", s), tipo, v => {
+        const nomeEra = $("#eNome", s).value.trim();
+        if (!nomeEra || Object.values(S).some(x => x.nome === nomeEra)) $("#eNome", s).value = S[v].nome;
+        tipo = v; st.x = { G: Object.assign({}, S[v].G), F: Object.assign({}, S[v].F) }; campi();
+      });
+      const fine = async l => { try { await salvaPasto(iso, pasto, l, destDi(iso, pasto)); chiudi(); riapriPasto(iso, pasto); } catch (e) { errore(e); } };
+      $("#eOk", s).onclick = async () => {
+        const pulisci = o => ({ kcal: Math.round(o.kcal || 0), p: Math.round(o.p || 0), c: Math.round(o.c || 0), g: Math.round(o.g || 0) });
+        const voce = { tipo: "stima", stima: tipo, nome: $("#eNome", s).value.trim() || S[tipo].nome, G: pulisci(st.x.G), F: pulisci(st.x.F) };
+        if (att) piatti[idx] = voce; else piatti.push(voce);
+        if ($("#eRicorda", s).checked) { try { await store.collection("config").doc("stime").update({ [tipo]: { G: voce.G, F: voce.F } }); } catch (e) { errore(e); } }
+        fine(piatti);
+      };
+      $("#eIndietro", s).onclick = () => { chiudi(); riapriPasto(iso, pasto); };
+      const et = $("#eTogli", s); if (et) et.onclick = () => { piatti.splice(idx, 1); fine(piatti); };
+    });
+  }
+
+  /* Impostazioni: valori di partenza delle stime */
+  function formStimeBase() {
+    const S = stimeConfig();
+    const st = {}; for (const k in S) st[k] = { G: Object.assign({}, S[k].G), F: Object.assign({}, S[k].F) };
+    apriScheda(`<h3>Stime veloci</h3>
+      <p class="muted small" style="margin:-6px 0 12px">Valori di partenza a persona quando segni pizza, cena fuori o asporto. Nel pasto puoi sempre cambiarli.</p>
+      <div id="sbCampi"></div>
+      <div class="azioni"><button class="btn" id="sbBase">Valori iniziali</button><button class="btn primario" id="sbSalva">Salva</button></div>`, (s, chiudi) => {
+      const disegna = () => { $("#sbCampi", s).innerHTML = Object.entries(S).map(([k, v]) => `<h2 class="gruppo">${v.icona} ${esc(v.nome)}</h2>${campiMacroHtml(k, st[k])}`).join(""); collegaCampiMacro(s, st); };
+      disegna();
+      $("#sbBase", s).onclick = () => { for (const k in STIME_BASE) st[k] = { G: Object.assign({}, STIME_BASE[k].G), F: Object.assign({}, STIME_BASE[k].F) }; disegna(); };
+      $("#sbSalva", s).onclick = async () => {
+        const dati = {}; for (const k in st) dati[k] = { G: st[k].G, F: st[k].F };
+        try { await store.collection("config").doc("stime").set(dati); configStime = dati; chiudi(); toast("Stime salvate"); } catch (e) { errore(e); }
+      };
     });
   }
 
@@ -405,16 +658,16 @@
 
   const contatoreHtml = (id, val) => `<div class="contatore"><button type="button" data-meno-c="${id}">−</button><span class="val" id="${id}">${val}</span><button type="button" data-piu-c="${id}">+</button></div>`;
 
-  function formRicettaPasto(iso, pasto, v, att) {
-    const d = new Date(iso + "T12:00:00");
-    const domani = isoData(piuGiorni(d, 1));
-    const st = Object.assign({ pG: 1, pF: 1, extraG: pasto === "cena" ? 1 : 0, extraF: pasto === "cena" ? 1 : 0, dest: "domani", destGiorno: domani, destPasto: "pranzo" }, att || {});
-    const titolo = `${pasto === "pranzo" ? "Pranzo" : "Cena"} · ${d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" })}`;
+  function formRicettaPasto(iso, pasto, v, idx) {
+    const piatti = JSON.parse(JSON.stringify(piattiDi(iso, pasto)));
+    const att = idx != null ? piatti[idx] : null;
+    const altreRic = piatti.some((x, i) => x.tipo === "ric" && i !== idx);
+    const st = Object.assign({ pG: 1, pF: 1, extraG: pasto === "cena" ? 1 : 0, extraF: pasto === "cena" ? 1 : 0 }, att || {}, destDi(iso, pasto));
     /* Copia modificabile: se per questo giorno gli ingredienti sono stati cambiati, valgono quelli (la ricetta salvata non cambia) */
     let ingrGiorno = att && Array.isArray(att.ingr) ? JSON.parse(JSON.stringify(att.ingr)) : null;
     const ricOra = () => ingrGiorno ? Object.assign({}, v, { ingr: ingrGiorno }) : v;
     apriScheda(`
-      <h3 style="text-transform:none">${esc(titolo)}</h3>
+      <h3 style="text-transform:none">${esc(titoloPasto(iso, pasto))}</h3>
       <p style="margin:-6px 0 4px;font-weight:700;font-size:1.1rem">🍽 ${esc(v.nome)}</p>
       <p class="small" id="rModInfo" style="margin:0 0 10px"></p>
       <div class="porz">
@@ -422,16 +675,14 @@
         <span>Per questo pasto</span>${contatoreHtml("cPG", st.pG)}${contatoreHtml("cPF", st.pF)}
         <span>Porzioni extra</span>${contatoreHtml("cEG", st.extraG)}${contatoreHtml("cEF", st.extraF)}
       </div>
-      <div class="campo" id="rDest"><span>Gli avanzi vanno</span>
-        <div class="scelta" id="rDestScelta"><button type="button" data-v="domani">Pranzo di domani</button><button type="button" data-v="giorno">Un altro giorno</button><button type="button" data-v="freezer">Freezer</button></div>
-        <div class="due" id="rGiorno" style="margin-top:8px"><input type="date" id="rGData" value="${esc(st.destGiorno)}"><select id="rGPasto"><option value="pranzo">Pranzo</option><option value="cena">Cena</option></select></div>
-      </div>
+      ${destHtml(st)}
+      ${altreRic ? `<p class="muted small" id="rDestNota" style="margin:-4px 2px 10px">La destinazione degli avanzi vale per tutto il pasto.</p>` : ""}
       <div class="macro-box" id="rMacroP"></div>
       <h2 class="gruppo">Ingredienti</h2>
       <div class="azioni-valori"><button type="button" class="btn primario" id="rModGiorno">✏️ Modifica per questo giorno</button><button type="button" class="btn" id="rApri">Apri ricetta</button></div>
       <div id="rIngr"></div>
-      <div class="azioni"><button class="btn" id="rTesto">Scrivi a mano</button><button class="btn primario" id="rOk">Salva</button></div>
-      ${att ? `<button class="btn pericolo" id="rTogli" style="width:100%;margin-top:10px">Togli dalla settimana</button>` : ""}`, (s, chiudi) => {
+      <div class="azioni"><button class="btn" id="rIndietro">Indietro</button><button class="btn primario" id="rOk">Salva</button></div>
+      ${att ? `<button class="btn pericolo" id="rTogli" style="width:100%;margin-top:10px">Togli dal pasto</button>` : ""}`, (s, chiudi) => {
       const num = id => Number($("#" + id, s).textContent) || 0;
       s.querySelectorAll("[data-piu-c]").forEach(b => b.onclick = () => { const e = $("#" + b.dataset.piuC, s); e.textContent = num(b.dataset.piuC) + 1; aggiorna(); });
       s.querySelectorAll("[data-meno-c]").forEach(b => b.onclick = () => { const e = $("#" + b.dataset.menoC, s); e.textContent = Math.max(0, num(b.dataset.menoC) - 1); aggiorna(); });
@@ -441,6 +692,7 @@
       const aggiorna = () => {
         const extra = num("cEG") + num("cEF");
         $("#rDest", s).hidden = !extra;
+        const dn = $("#rDestNota", s); if (dn) dn.hidden = !extra;
         $("#rGiorno", s).hidden = dest !== "giorno";
         const ingr = calcolaIngredienti(ricOra(), num("cPG") + num("cEG"), num("cPF") + num("cEF"));
         const mG = macroDi(righeRicetta(ricOra()), "G"), mF = macroDi(righeRicetta(ricOra()), "F");
@@ -462,36 +714,15 @@
       aggiorna();
       $("#rModGiorno", s).onclick = () => modificaPerGiorno(v, ingrGiorno || v.ingr || [], nuovi => { ingrGiorno = nuovi; aggiorna(); });
       $("#rApri", s).onclick = () => vediRicetta(v);
-      $("#rTesto", s).onclick = () => { chiudi(); setTimeout(() => formPasto(iso, pasto, true), 60); };
+      $("#rIndietro", s).onclick = () => { chiudi(); riapriPasto(iso, pasto); };
+      const fine = async (l, d) => { try { await salvaPasto(iso, pasto, l, d); chiudi(); riapriPasto(iso, pasto); } catch (e) { errore(e); } };
       const rt = $("#rTogli", s);
-      if (rt) rt.onclick = async () => {
-        try {
-          await togliAvanzi(iso, pasto, att);
-          const patch = {}; patch[pasto] = ""; patch[pasto + "_ric"] = null;
-          await store.collection("pasti").doc(iso).update(patch); chiudi();
-        } catch (e) { errore(e); }
-      };
-      $("#rOk", s).onclick = async () => {
-        const ric = { ricId: v.id, ingr: ingrGiorno || null, pG: num("cPG"), pF: num("cPF"), extraG: num("cEG"), extraF: num("cEF"), dest, destGiorno: $("#rGData", s).value || domani, destPasto: $("#rGPasto", s).value };
-        const extra = ric.extraG + ric.extraF;
-        try {
-          await togliAvanzi(iso, pasto, att);   // se cambi idea, tolgo gli avanzi messi prima
-          const patch = {}; patch[pasto] = v.nome; patch[pasto + "_ric"] = ric;
-          await store.collection("pasti").doc(iso).update(patch);
-          if (extra) {
-            if (dest === "freezer") {
-              const nome = "Pranzo pronto: " + v.nome;
-              const p = prep.find(x => x.nome === nome);
-              if (p) await store.collection("preparazioni").doc(p.id).update({ qta: (Number(p.qta) || 0) + extra, fatto: oggiISO() });
-              else await store.collection("preparazioni").add({ nome, luogo: "freezer", unita: "porzioni", qta: extra, soglia: null, resa: null, fatto: oggiISO(), note: "Avanzi dalla settimana" });
-            } else {
-              const [gIso, gPasto] = dest === "domani" ? [domani, "pranzo"] : [ric.destGiorno, ric.destPasto];
-              const p2 = {}; p2[gPasto] = "Avanzo: " + v.nome; p2["nota_" + gPasto] = `G${ric.extraG} F${ric.extraF}`; p2[gPasto + "_da"] = iso + "|" + pasto;
-              await store.collection("pasti").doc(gIso).update(p2);
-            }
-          }
-          chiudi(); toast("Aggiunto alla settimana");
-        } catch (e) { errore(e); }
+      if (rt) rt.onclick = () => { piatti.splice(idx, 1); fine(piatti, destDi(iso, pasto)); };
+      $("#rOk", s).onclick = () => {
+        const voce = { tipo: "ric", ricId: v.id, ingr: ingrGiorno || null, pG: num("cPG"), pF: num("cPF"), extraG: num("cEG"), extraF: num("cEF") };
+        if (att) piatti[idx] = voce; else piatti.push(voce);
+        const d = voce.extraG + voce.extraF ? { dest, destGiorno: $("#rGData", s).value || domaniDi(iso), destPasto: $("#rGPasto", s).value } : destDi(iso, pasto);
+        fine(piatti, d);
       };
     });
   }
@@ -516,24 +747,6 @@
         formRicetta(copia, true);
       };
     });
-  }
-
-  /* Toglie gli avanzi che una ricetta aveva messo in un'altra cella o nel freezer */
-  async function togliAvanzi(iso, pasto, att) {
-    if (!att || !((att.extraG || 0) + (att.extraF || 0))) return;
-    const extra = (att.extraG || 0) + (att.extraF || 0);
-    if (att.dest === "freezer") {
-      const r = ricette.find(x => x.id === att.ricId) || varianti.find(x => x.id === att.varId);
-      const nome = r ? r.nome : (pasti[iso] || {})[pasto];
-      if (!nome) return;
-      const p = prep.find(x => x.nome === "Pranzo pronto: " + nome);
-      if (p) await store.collection("preparazioni").doc(p.id).update({ qta: Math.max(0, (Number(p.qta) || 0) - extra) });
-      return;
-    }
-    const d = new Date(iso + "T12:00:00");
-    const [gIso, gPasto] = att.dest === "domani" ? [isoData(piuGiorni(d, 1)), "pranzo"] : [att.destGiorno, att.destPasto];
-    const cel = pasti[gIso] || {};
-    if (cel[gPasto + "_da"] === iso + "|" + pasto) { const p2 = {}; p2[gPasto] = ""; p2["nota_" + gPasto] = ""; p2[gPasto + "_da"] = null; await store.collection("pasti").doc(gIso).update(p2); }
   }
 
   /* ---------- DISPENSA ---------- */
@@ -1989,6 +2202,7 @@ Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occ
       <p class="muted small" style="margin:0 0 4px">Account: ${esc(utente.email)}</p>
       <div class="azioni" style="flex-direction:column">
         <button class="btn" id="iPorz">Porzioni di Francesco (moltiplicatori)</button>
+        <button class="btn" id="iStime">Stime veloci (pizza, fuori, asporto)</button>
         <button class="btn" id="iNotifiche">Notifiche su questo telefono: …</button>
         <button class="btn" id="iEsporta">Esporta dati (copia di sicurezza)</button>
         <button class="btn pericolo" id="iEsci">Esci</button>
@@ -1996,6 +2210,7 @@ Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occ
       <p class="versione">App pasti · versione ${VERSIONE_APP}</p>`, (s) => {
       $("#iEsporta", s).onclick = esporta;
       $("#iPorz", s).onclick = () => { formFattori(); };
+      $("#iStime", s).onclick = () => { formStimeBase(); };
       const bN = $("#iNotifiche", s);
       const aggiornaBN = async () => { bN.textContent = "Notifiche su questo telefono: " + ((await notificheAttive()) ? "attive ✓ (tocca per spegnere)" : "spente (tocca per attivare)"); };
       aggiornaBN();
@@ -2130,7 +2345,7 @@ Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occ
     store = window.APStore.creaStore(sb, casa);
     $("#tabs").hidden = false; $("#btnImpostazioni").hidden = false;
     store.collection("prodotti").onSnapshot(r => { prodotti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
-    store.collection("config").onSnapshot(r => { config = {}; routine = {}; r.docs.forEach(d => { if (d.id === "porzioni") config = d.data(); if (d.id === "routine") routine = d.data(); if (d.id === "ricette") configRicette = d.data(); }); aggiornaVista(); }, errore);
+    store.collection("config").onSnapshot(r => { config = {}; routine = {}; configStime = null; r.docs.forEach(d => { if (d.id === "porzioni") config = d.data(); if (d.id === "stime") configStime = d.data(); if (d.id === "routine") routine = d.data(); if (d.id === "ricette") configRicette = d.data(); }); aggiornaVista(); }, errore);
     store.collection("ricette").onSnapshot(r => { ricette = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("varianti").onSnapshot(r => { varianti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("promemoria").onSnapshot(r => { prom = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);

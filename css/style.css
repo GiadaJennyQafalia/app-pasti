@@ -344,3 +344,11 @@ button.link { border: 0; background: none; padding: 0; color: var(--viola, #D977
 .voce .vu { background: #E6ECDF !important; color: var(--scuro) !important; width: auto !important; padding: 0 8px; font-weight: 700; }
 details.a-mano { margin-top: 6px; }
 details.a-mano summary { font-size: .82rem; color: var(--muted); cursor: pointer; }
+
+/* v0.17.0 · più piatti nello stesso pasto e stime veloci */
+.piatti-agg { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; margin: 10px 0 12px; }
+.piatti-agg .btn { padding: 10px 6px; }
+.lista.piatti .riga { align-items: center; }
+.quattro { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 6px; }
+.quattro label span { display: block; font-size: .72rem; font-weight: 600; margin: 0 0 2px 4px; color: var(--oliva); }
+.quattro input { padding: 8px 6px; text-align: center; }
