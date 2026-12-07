@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.14.0";
+  const VERSIONE_APP = "0.15.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -157,7 +157,7 @@
       const nota = (pasti[iso] || {})["nota_" + pasto] || "";
       const ip = ipotesi(iso, pasto);
       const ric = (pasti[iso] || {})[pasto + "_ric"];
-      const testo = v ? esc(v) + (ric ? `<span class="nota">🍽 G${ric.pG} F${ric.pF}${ric.extraG || ric.extraF ? ` · +${(ric.extraG || 0) + (ric.extraF || 0)} avanzi` : ""}</span>` : "") : ip ? `<span class="ipotesi">${esc(ip)}</span>` : `<span class="vuota">+</span>`;
+      const testo = v ? esc(v) + (ric ? `<span class="nota">🍽${ric.ingr ? "✏️" : ""} G${ric.pG} F${ric.pF}${ric.extraG || ric.extraF ? ` · +${(ric.extraG || 0) + (ric.extraF || 0)} avanzi` : ""}</span>` : "") : ip ? `<span class="ipotesi">${esc(ip)}</span>` : `<span class="vuota">+</span>`;
       return `<div class="cella${iso === oggi ? " oggi" : ""}" data-giorno="${iso}" data-pasto="${pasto}">${testo}${nota ? `<span class="nota">${esc(nota)}</span>` : ""}</div>`;
     };
     const cellaFissa = (iso, slot) => {
@@ -385,9 +385,13 @@
     const domani = isoData(piuGiorni(d, 1));
     const st = Object.assign({ pG: 1, pF: 1, extraG: pasto === "cena" ? 1 : 0, extraF: pasto === "cena" ? 1 : 0, dest: "domani", destGiorno: domani, destPasto: "pranzo" }, att || {});
     const titolo = `${pasto === "pranzo" ? "Pranzo" : "Cena"} · ${d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" })}`;
+    /* Copia modificabile: se per questo giorno gli ingredienti sono stati cambiati, valgono quelli (la ricetta salvata non cambia) */
+    let ingrGiorno = att && Array.isArray(att.ingr) ? JSON.parse(JSON.stringify(att.ingr)) : null;
+    const ricOra = () => ingrGiorno ? Object.assign({}, v, { ingr: ingrGiorno }) : v;
     apriScheda(`
       <h3 style="text-transform:none">${esc(titolo)}</h3>
-      <p style="margin:-6px 0 12px;font-weight:700;font-size:1.1rem">🍽 ${esc(v.nome)}</p>
+      <p style="margin:-6px 0 4px;font-weight:700;font-size:1.1rem">🍽 ${esc(v.nome)}</p>
+      <p class="small" id="rModInfo" style="margin:0 0 10px"></p>
       <div class="porz">
         <div></div><b>Giada</b><b>Francesco</b>
         <span>Per questo pasto</span>${contatoreHtml("cPG", st.pG)}${contatoreHtml("cPF", st.pF)}
@@ -399,6 +403,7 @@
       </div>
       <div class="macro-box" id="rMacroP"></div>
       <h2 class="gruppo">Ingredienti</h2>
+      <div class="azioni-valori"><button type="button" class="btn primario" id="rModGiorno">✏️ Modifica per questo giorno</button><button type="button" class="btn" id="rApri">Apri ricetta</button></div>
       <div id="rIngr"></div>
       <div class="azioni"><button class="btn" id="rTesto">Scrivi a mano</button><button class="btn primario" id="rOk">Salva</button></div>
       ${att ? `<button class="btn pericolo" id="rTogli" style="width:100%;margin-top:10px">Togli dalla settimana</button>` : ""}`, (s, chiudi) => {
@@ -412,8 +417,10 @@
         const extra = num("cEG") + num("cEF");
         $("#rDest", s).hidden = !extra;
         $("#rGiorno", s).hidden = dest !== "giorno";
-        const ingr = calcolaIngredienti(v, num("cPG") + num("cEG"), num("cPF") + num("cEF"));
-        const mG = macroDi(righeRicetta(v), "G"), mF = macroDi(righeRicetta(v), "F");
+        const ingr = calcolaIngredienti(ricOra(), num("cPG") + num("cEG"), num("cPF") + num("cEF"));
+        const mG = macroDi(righeRicetta(ricOra()), "G"), mF = macroDi(righeRicetta(ricOra()), "F");
+        $("#rModInfo", s).innerHTML = ingrGiorno ? `<span class="tag casa">✏️ modificata per questo giorno</span> <button type="button" class="link" id="rOriginale">torna alla ricetta originale</button>` : "";
+        const ro = $("#rOriginale", s); if (ro) ro.onclick = () => { ingrGiorno = null; aggiorna(); toast("Tornata alla ricetta originale (salva per confermare)"); };
         $("#rMacroP", s).innerHTML = `<div><span>Giada</span>${macroTesto(mG)}</div><div><span>Francesco</span>${macroTesto(mF)}</div><p class="muted small" style="margin:4px 0 0">a porzione</p>`;
         $("#rIngr", s).innerHTML = ingr.length ? `<div class="lista" style="box-shadow:none;background:#f8f5ff">${ingr.map((x, i) => {
           const disp = trovaInDispensa(x.testo);
@@ -428,6 +435,8 @@
         });
       };
       aggiorna();
+      $("#rModGiorno", s).onclick = () => modificaPerGiorno(v, ingrGiorno || v.ingr || [], nuovi => { ingrGiorno = nuovi; aggiorna(); });
+      $("#rApri", s).onclick = () => vediRicetta(v);
       $("#rTesto", s).onclick = () => { chiudi(); setTimeout(() => formPasto(iso, pasto, true), 60); };
       const rt = $("#rTogli", s);
       if (rt) rt.onclick = async () => {
@@ -438,7 +447,7 @@
         } catch (e) { errore(e); }
       };
       $("#rOk", s).onclick = async () => {
-        const ric = { ricId: v.id, pG: num("cPG"), pF: num("cPF"), extraG: num("cEG"), extraF: num("cEF"), dest, destGiorno: $("#rGData", s).value || domani, destPasto: $("#rGPasto", s).value };
+        const ric = { ricId: v.id, ingr: ingrGiorno || null, pG: num("cPG"), pF: num("cPF"), extraG: num("cEG"), extraF: num("cEF"), dest, destGiorno: $("#rGData", s).value || domani, destPasto: $("#rGPasto", s).value };
         const extra = ric.extraG + ric.extraF;
         try {
           await togliAvanzi(iso, pasto, att);   // se cambi idea, tolgo gli avanzi messi prima
@@ -458,6 +467,28 @@
           }
           chiudi(); toast("Aggiunto alla settimana");
         } catch (e) { errore(e); }
+      };
+    });
+  }
+
+  /* Scheda per cambiare gli ingredienti solo per un giorno (copia della ricetta) */
+  function modificaPerGiorno(v, ingrPartenza, onFatto) {
+    const ingr = JSON.parse(JSON.stringify(ingrPartenza));
+    apriScheda(`<h3>Modifica per questo giorno</h3>
+      <p class="muted small" style="margin:-6px 0 8px">${esc(v.nome)} · una porzione di Giada. La ricetta salvata non cambia. Tocca il nome di un ingrediente per sostituirlo.</p>
+      <div id="mgEd"></div>
+      <button type="button" class="btn" id="mgAgg" style="width:100%;margin-top:8px">+ Ingrediente</button>
+      <div class="macro-box" id="mgMacro" style="margin-top:10px"></div>
+      <button type="button" class="btn" id="mgNuova" style="width:100%">Salva come nuova ricetta</button>
+      <div class="azioni"><button class="btn" id="mgAnnulla">Annulla</button><button class="btn primario" id="mgOk">Fatto</button></div>`, (s, chiudi) => {
+      const ed = editorIngredienti(s, ingr, { lista: "#mgEd", macro: "#mgMacro", agg: "#mgAgg" });
+      const valido = () => { ed.leggi(); if (ingr.some(x => x.g != null && (Number.isNaN(x.g) || x.g < 0))) { toast("Controlla i grammi: solo numeri"); return false; } return true; };
+      $("#mgAnnulla", s).onclick = chiudi;
+      $("#mgOk", s).onclick = () => { if (!valido()) return; chiudi(); onFatto(ingr.map(x => ({ alimId: x.alimId, g: x.g, occhio: !!x.occhio }))); };
+      $("#mgNuova", s).onclick = () => {
+        if (!valido()) return;
+        const copia = Object.assign(JSON.parse(JSON.stringify(stripId(v))), { nome: v.nome + " (variante)", voto: 0, ingr: ingr.map(x => ({ alimId: x.alimId, g: x.g, occhio: !!x.occhio })) });
+        formRicetta(copia, true);
       };
     });
   }
@@ -1251,48 +1282,7 @@
         };
       };
       disegnaEt();
-      const leggiIngr = () => s.querySelectorAll("#rIngrEd .ingr-ed").forEach(el => {
-        const x = ingr[Number(el.dataset.i)], v = $(".iG", el).value.trim().replace(",", ".");
-        x.g = v === "" ? null : Number(v);
-      });
-      const disegnaMacro = () => {
-        leggiIngr();
-        const righe = righeRicetta({ ingr }), mG = macroDi(righe, "G"), mF = macroDi(righe, "F");
-        $("#rMacro", s).innerHTML = righe.length ? `<div><span>Giada</span>${macroTesto(mG)}</div><div><span>Francesco</span>${macroTesto(mF)}</div>` : `<p class="muted small" style="margin:0">Aggiungi gli ingredienti: qui vedrai kcal e macro a porzione.</p>`;
-        s.querySelectorAll("#rIngrEd .ingr-ed").forEach(el => {
-          const rr = righe[Number(el.dataset.i)];
-          const info = $(".iInfo", el);
-          info.textContent = rr.occhio ? (rr.g ? `stima ~${rr.g} g` : "nessuna stima: scrivi i grammi") : (rr.g ? `Francesco ${rr.gF} g` : "scrivi i grammi");
-        });
-      };
-      const disegnaIngr = () => {
-        $("#rIngrEd", s).innerHTML = ingr.map((x, i) => {
-          const al = alimenti.find(a => a.id === x.alimId);
-          return `<div class="ingr-ed" data-i="${i}">
-            <div class="ingr-nome">${esc(al ? al.nome : (x.nome || "ingrediente eliminato"))}<small class="iInfo"></small></div>
-            <input class="iG" inputmode="decimal" value="${x.g == null ? "" : esc(String(x.g).replace(".", ","))}" placeholder="${x.occhio ? "~ g" : "g"}">
-            <button type="button" class="btn piccolo iOcchio${x.occhio ? " on" : ""}" title="a occhio">👁</button>
-            <button type="button" class="btn piccolo pericolo iVia" aria-label="Togli">✕</button></div>`;
-        }).join("") || `<p class="muted small" style="margin:4px 0">Nessun ingrediente.</p>`;
-        s.querySelectorAll("#rIngrEd .ingr-ed").forEach(el => {
-          const i = Number(el.dataset.i);
-          $(".iG", el).oninput = disegnaMacro;
-          $(".iOcchio", el).onclick = () => { leggiIngr(); ingr[i].occhio = !ingr[i].occhio; if (ingr[i].occhio) ingr[i].g = null; disegnaIngr(); };
-          $(".iVia", el).onclick = () => { leggiIngr(); ingr.splice(i, 1); disegnaIngr(); };
-        });
-        disegnaMacro();
-      };
-      disegnaIngr();
-      $("#rAggIngr", s).onclick = () => {
-        leggiIngr();
-        scegliAlimento("", al => {
-          if (!al) return;
-          const occhio = !!al.occhio && (al.gruppo === "Verdure" || al.gruppo === "Condimenti" || al.gruppo === "Frutta");
-          ingr.push({ alimId: al.id, g: null, occhio });
-          disegnaIngr();
-          if (!occhio) { const campi = s.querySelectorAll("#rIngrEd .iG"); const c = campi[campi.length - 1]; if (c) c.focus(); }
-        });
-      };
+      const leggiIngr = editorIngredienti(s, ingr, { lista: "#rIngrEd", macro: "#rMacro", agg: "#rAggIngr" }).leggi;
       const leggiPassi = () => { passaggi = [...s.querySelectorAll("#rPassi textarea")].map(t => t.value); };
       const disegnaPassi = () => {
         $("#rPassi", s).innerHTML = passaggi.map((p, i) => `<div class="passo-ed"><span class="n">${i + 1}</span><textarea rows="2" placeholder="${i === 0 ? "es. Soffriggi la cipolla" : "passaggio successivo"}">${esc(p)}</textarea><button type="button" class="btn piccolo pericolo" data-via="${i}" aria-label="Togli">✕</button></div>`).join("");
@@ -1323,6 +1313,58 @@
       if (nuovo) $("#rAnnulla", s).onclick = chiudi;
       else $("#rElimina", s).onclick = async () => { if (!confirm(`Eliminare "${r.nome}"?`)) return; try { await store.collection("ricette").doc(r.id).delete(); chiudi(); } catch (e) { errore(e); } };
     });
+  }
+
+  /* Editor degli ingredienti (ricetta o piatto del giorno): grammi, a occhio, togli, sostituisci, aggiungi, macro in tempo reale.
+     ingr è modificato sul posto; sel = { lista, macro, agg } (selettori dentro la scheda s) */
+  function editorIngredienti(s, ingr, sel) {
+    const leggiIngr = () => s.querySelectorAll(sel.lista + " .ingr-ed").forEach(el => {
+      const x = ingr[Number(el.dataset.i)], v = $(".iG", el).value.trim().replace(",", ".");
+      x.g = v === "" ? null : Number(v);
+    });
+    const disegnaMacro = () => {
+      leggiIngr();
+      const righe = righeRicetta({ ingr }), mG = macroDi(righe, "G"), mF = macroDi(righe, "F");
+      $(sel.macro, s).innerHTML = righe.length ? `<div><span>Giada</span>${macroTesto(mG)}</div><div><span>Francesco</span>${macroTesto(mF)}</div>` : `<p class="muted small" style="margin:0">Aggiungi gli ingredienti: qui vedrai kcal e macro a porzione.</p>`;
+      s.querySelectorAll(sel.lista + " .ingr-ed").forEach(el => {
+        const rr = righe[Number(el.dataset.i)];
+        $(".iInfo", el).textContent = rr.occhio ? (rr.g ? `stima ~${rr.g} g` : "nessuna stima: scrivi i grammi") : (rr.g ? `Francesco ${rr.gF} g` : "scrivi i grammi");
+      });
+    };
+    const disegnaIngr = () => {
+      $(sel.lista, s).innerHTML = ingr.map((x, i) => {
+        const al = alimenti.find(a => a.id === x.alimId);
+        return `<div class="ingr-ed" data-i="${i}">
+          <button type="button" class="ingr-nome" title="Tocca per sostituire">${esc(al ? al.nome : (x.nome || "ingrediente eliminato"))}<small class="iInfo"></small></button>
+          <input class="iG" inputmode="decimal" value="${x.g == null ? "" : esc(String(x.g).replace(".", ","))}" placeholder="${x.occhio ? "~ g" : "g"}">
+          <button type="button" class="btn piccolo iOcchio${x.occhio ? " on" : ""}" title="a occhio">👁</button>
+          <button type="button" class="btn piccolo pericolo iVia" aria-label="Togli">✕</button></div>`;
+      }).join("") || `<p class="muted small" style="margin:4px 0">Nessun ingrediente.</p>`;
+      s.querySelectorAll(sel.lista + " .ingr-ed").forEach(el => {
+        const i = Number(el.dataset.i);
+        $(".iG", el).oninput = disegnaMacro;
+        $(".iOcchio", el).onclick = () => { leggiIngr(); ingr[i].occhio = !ingr[i].occhio; if (ingr[i].occhio) ingr[i].g = null; disegnaIngr(); };
+        $(".iVia", el).onclick = () => { leggiIngr(); ingr.splice(i, 1); disegnaIngr(); };
+        $(".ingr-nome", el).onclick = () => {
+          leggiIngr();
+          const al = alimenti.find(a => a.id === ingr[i].alimId);
+          scegliAlimento(al ? al.nome.split(/[ (]/)[0] : "", nuovo => { if (nuovo) { ingr[i].alimId = nuovo.id; disegnaIngr(); toast(`Sostituito con ${nuovo.nome}`); } });
+        };
+      });
+      disegnaMacro();
+    };
+    disegnaIngr();
+    $(sel.agg, s).onclick = () => {
+      leggiIngr();
+      scegliAlimento("", al => {
+        if (!al) return;
+        const occhio = !!al.occhio && (al.gruppo === "Verdure" || al.gruppo === "Condimenti" || al.gruppo === "Frutta");
+        ingr.push({ alimId: al.id, g: null, occhio });
+        disegnaIngr();
+        if (!occhio) { const campi = s.querySelectorAll(sel.lista + " .iG"); const c = campi[campi.length - 1]; if (c) c.focus(); }
+      });
+    };
+    return { leggi: leggiIngr, ridisegna: disegnaIngr };
   }
 
   /* Gestione di categorie, sottocategorie ed etichette */

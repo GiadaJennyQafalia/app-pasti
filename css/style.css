@@ -332,3 +332,6 @@ h2.gruppo { font-size: 1.15rem; color: var(--ink); letter-spacing: .02em; margin
 .ab-testo { flex: 1; min-width: 0; line-height: 1.3; }
 .ab-azioni { display: flex; flex-direction: column; gap: 4px; }
 #icTesto, #ctTesto { width: 100%; font-family: ui-monospace, monospace; font-size: .8rem; }
+.ingr-ed button.ingr-nome { border: 0; background: transparent; text-align: left; padding: 4px 0; color: var(--scuro); font: inherit; font-weight: 600; font-size: .92rem; }
+.ingr-ed button.ingr-nome::after { content: " ⇄"; color: #b9addf; font-weight: 400; font-size: .8rem; }
+button.link { border: 0; background: none; padding: 0; color: var(--viola, #7b5cff); text-decoration: underline; font: inherit; font-size: .85rem; cursor: pointer; }
