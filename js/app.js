@@ -390,13 +390,13 @@
 
   function sceltaRicetta(onScelta) {
     apriScheda(`<h3>Scegli una ricetta</h3>
-      <input class="cerca" id="svCerca" type="search" placeholder="Cerca…" autocomplete="off" style="background:#f4f0ff">
+      <input class="cerca" id="svCerca" type="search" placeholder="Cerca…" autocomplete="off" style="background:#F1EBDF">
       <div id="svLista"></div>`, (s, chiudi) => {
       const disegna = () => {
         const q = $("#svCerca", s).value.trim().toLowerCase();
         const lista = ricette.filter(r => r.tipo !== "preparazione").filter(r => !q || (r.nome || "").toLowerCase().includes(q) || righeRicetta(r).some(x => x.nome.toLowerCase().includes(q)))
           .sort((a, b) => (b.voto || 0) - (a.voto || 0) || (a.nome || "").localeCompare(b.nome || "", "it"));
-        $("#svLista", s).innerHTML = lista.length ? `<div class="lista" style="box-shadow:none;background:#f8f5ff">${lista.map(rigaRicetta).join("")}</div>` : `<p class="muted centro">Nessuna ricetta.</p>`;
+        $("#svLista", s).innerHTML = lista.length ? `<div class="lista" style="box-shadow:none;background:#F6F1E8">${lista.map(rigaRicetta).join("")}</div>` : `<p class="muted centro">Nessuna ricetta.</p>`;
         s.querySelectorAll("[data-ric]").forEach(b => b.onclick = () => { const r = ricette.find(x => x.id === b.dataset.ric); chiudi(); setTimeout(() => onScelta(r), 60); });
       };
       $("#svCerca", s).oninput = disegna; disegna();
@@ -447,7 +447,7 @@
         $("#rModInfo", s).innerHTML = ingrGiorno ? `<span class="tag casa">✏️ modificata per questo giorno</span> <button type="button" class="link" id="rOriginale">torna alla ricetta originale</button>` : "";
         const ro = $("#rOriginale", s); if (ro) ro.onclick = () => { ingrGiorno = null; aggiorna(); toast("Tornata alla ricetta originale (salva per confermare)"); };
         $("#rMacroP", s).innerHTML = `<div><span>Giada</span>${macroTesto(mG)}</div><div><span>Francesco</span>${macroTesto(mF)}</div><p class="muted small" style="margin:4px 0 0">a porzione</p>`;
-        $("#rIngr", s).innerHTML = ingr.length ? `<div class="lista" style="box-shadow:none;background:#f8f5ff">${ingr.map((x, i) => {
+        $("#rIngr", s).innerHTML = ingr.length ? `<div class="lista" style="box-shadow:none;background:#F6F1E8">${ingr.map((x, i) => {
           const disp = trovaInDispensa(x.testo);
           return `<div class="riga"><div class="info"><div class="nome" style="white-space:normal">${esc(x.testo || x.nome)}${x.occhio ? ` <span class="muted small">a occhio${x.g ? ` (~${x.g} g a porzione)` : ""}</span>` : ` <span class="tag">${x.tot} g</span>`}</div>
             ${x.occhio ? "" : `<div class="sotto"><span>a porzione: Giada ${x.g} g · Francesco ${x.gF} g</span></div>`}
@@ -959,7 +959,7 @@
     let offRis = null, offStato = "";
     apriScheda(`<h3>Proponi valori</h3>
       <p class="muted small" style="margin:-6px 0 8px">Valori per 100 g. Scegli quello che corrisponde meglio: potrai correggerlo prima di salvare.</p>
-      <input class="cerca" id="pvCerca" type="search" placeholder="es. finocchio, quinoa, sgombro…" value="${esc(nomeIniziale || "")}" autocomplete="off" style="background:#f4f0ff">
+      <input class="cerca" id="pvCerca" type="search" placeholder="es. finocchio, quinoa, sgombro…" value="${esc(nomeIniziale || "")}" autocomplete="off" style="background:#F1EBDF">
       <h2 class="gruppo">Alimenti generici</h2><div id="pvGen"></div>
       <h2 class="gruppo">Prodotti di marca</h2><div id="pvOff"></div>
       <div class="azioni"><button class="btn" id="pvAnnulla">Annulla</button></div>`, (s, chiudi) => {
@@ -969,14 +969,14 @@
       const disegnaGen = () => {
         const q = $("#pvCerca", s).value.trim();
         gen = q ? generici().map(v => [v, punteggioAlimento(v, q)]).filter(([, k]) => k > 0).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([v]) => v) : [];
-        $("#pvGen", s).innerHTML = !q ? `<p class="muted small">Scrivi il nome dell'alimento.</p>` : gen.length ? `<div class="lista" style="box-shadow:none;background:#f8f5ff">${gen.map((v, i) => riga(v, i, "gen")).join("")}</div>` : `<p class="muted small">Nessun alimento generico con questo nome.</p>`;
+        $("#pvGen", s).innerHTML = !q ? `<p class="muted small">Scrivi il nome dell'alimento.</p>` : gen.length ? `<div class="lista" style="box-shadow:none;background:#F6F1E8">${gen.map((v, i) => riga(v, i, "gen")).join("")}</div>` : `<p class="muted small">Nessun alimento generico con questo nome.</p>`;
         s.querySelectorAll("[data-gen]").forEach(b => b.onclick = () => { chiudi(); onScelta(gen[Number(b.dataset.gen)]); });
       };
       const disegnaOff = () => {
         const box = $("#pvOff", s);
         if (offStato === "carico") { box.innerHTML = `<p class="muted small">Cerco su Open Food Facts…</p>`; return; }
         if (offStato && offStato !== "ok") { box.innerHTML = `<p class="muted small">${esc(offStato)}</p><button type="button" class="btn" id="pvOffBtn" style="width:100%">Riprova</button>`; }
-        else if (offRis) box.innerHTML = offRis.length ? `<div class="lista" style="box-shadow:none;background:#f8f5ff">${offRis.map((v, i) => riga(v, i, "off")).join("")}</div>` : `<p class="muted small">Nessun prodotto trovato. Prova con il nome scritto sulla confezione o con la marca.</p><button type="button" class="btn" id="pvOffBtn" style="width:100%">Cerca di nuovo</button>`;
+        else if (offRis) box.innerHTML = offRis.length ? `<div class="lista" style="box-shadow:none;background:#F6F1E8">${offRis.map((v, i) => riga(v, i, "off")).join("")}</div>` : `<p class="muted small">Nessun prodotto trovato. Prova con il nome scritto sulla confezione o con la marca.</p><button type="button" class="btn" id="pvOffBtn" style="width:100%">Cerca di nuovo</button>`;
         else box.innerHTML = `<button type="button" class="btn" id="pvOffBtn" style="width:100%">Cerca su Open Food Facts</button><p class="muted small" style="margin:6px 2px 0">Per i prodotti confezionati: aggiungi la marca per trovare quello giusto.</p>`;
         const b = $("#pvOffBtn", s); if (b) b.onclick = cercaOff;
         s.querySelectorAll("[data-off]").forEach(x => x.onclick = () => { chiudi(); onScelta(Object.assign({ fonte: "off", stato: "—" }, offRis[Number(x.dataset.off)])); });
@@ -1081,7 +1081,7 @@
       let fatto = false;
       apriScheda(`<h3>${esc(x.nome)}: con quale ricetta?</h3>
         <p class="muted small" style="margin:-6px 0 8px">Così i valori di quello che mangi sono quelli dell'ultima volta che l'hai fatta.</p>
-        <div class="lista" style="box-shadow:none;background:#f8f5ff">${lista.map(r => `<div class="riga"><div class="info"><button class="apri" data-scegli="${r.id}"><div class="nome">${esc(r.nome)}${r.id === x.ricId ? ` <span class="tag casa">l'ultima volta</span>` : ""}</div></button></div></div>`).join("")}</div>
+        <div class="lista" style="box-shadow:none;background:#F6F1E8">${lista.map(r => `<div class="riga"><div class="info"><button class="apri" data-scegli="${r.id}"><div class="nome">${esc(r.nome)}${r.id === x.ricId ? ` <span class="tag casa">l'ultima volta</span>` : ""}</div></button></div></div>`).join("")}</div>
         <div class="azioni"><button class="btn" id="srNessuna">Nessuna ricetta</button><button class="btn" id="srAnnulla">Annulla</button></div>`, (s, chiudi) => {
         const fine = v => { if (fatto) return; fatto = true; chiudi(); setTimeout(() => ok(v), 60); };
         s.querySelectorAll("[data-scegli]").forEach(b => b.onclick = () => fine(b.dataset.scegli));
@@ -1151,7 +1151,7 @@
   }
 
   /* ---------- RICETTE (lista di alimenti in grammi, categorie, etichette) ---------- */
-  const COLORI_SCH = ["#ffd3ea", "#d6f56a", "#d8ecff", "#ffe2c4", "#e6defe", "#d7f5ea"];
+  const COLORI_SCH = ["#F3D3C2", "#C9D4BD", "#EADFC8", "#E6ECDF", "#F6E0C8", "#DCD5C6"];
   const nuovoIdBreve = () => Math.random().toString(36).slice(2, 8);
   const CONFIG_RICETTE_BASE = {
     categorie: [
@@ -1328,7 +1328,7 @@
       <div class="macro-box">${prepR ? htmlValoriPrep(vp) : `<div><span>Giada</span>${macroTesto(mG)}</div><div><span>Francesco</span>${macroTesto(mF)}</div>`}
         ${mG.mancanti ? `<p class="muted small" style="margin:4px 0 0">${mG.mancanti} ingredient${mG.mancanti === 1 ? "e" : "i"} senza grammi o senza valori: non contano nel totale.</p>` : ""}</div>
       <h2 class="gruppo">Ingredienti <span class="muted small" style="text-transform:none;font-family:inherit">${prepR ? "tutta la ricetta" : "a porzione"}</span></h2>
-      <div class="lista" style="box-shadow:none;background:#f8f5ff">${righe.map(x => `<div class="riga"><div class="info"><div class="nome" style="white-space:normal">${esc(x.nome)}${x.x.nota ? ` <span class="muted small">${esc(x.x.nota)}</span>` : ""}</div>
+      <div class="lista" style="box-shadow:none;background:#F6F1E8">${righe.map(x => `<div class="riga"><div class="info"><div class="nome" style="white-space:normal">${esc(x.nome)}${x.x.nota ? ` <span class="muted small">${esc(x.x.nota)}</span>` : ""}</div>
         <div class="sotto">${x.occhio ? `<span class="tag casa">a occhio${x.g ? ` · ~${x.g} g` : ""}</span>` : prepR ? `<span class="tag">${x.g} ${x.pz ? "pz" : "g"}</span>` : `<span class="tag">G ${x.g} ${x.pz ? "pz" : "g"}</span><span class="tag casa">F ${x.gF} ${x.pz ? "pz" : "g"}</span>`}</div></div></div>`).join("") || `<div class="riga muted">Nessun ingrediente</div>`}</div>
       ${(r.passaggi || []).length ? `<h2 class="gruppo">Procedimento</h2><ol class="passi">${r.passaggi.map(p => `<li>${esc(p)}</li>`).join("")}</ol>` : ""}
       ${r.abbinamenti ? `<h2 class="gruppo">Possibili abbinamenti</h2><p style="white-space:pre-wrap;margin:0">${esc(r.abbinamenti)}</p>` : ""}
