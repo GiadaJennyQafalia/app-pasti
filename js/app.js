@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.16.0";
+  const VERSIONE_APP = "0.16.1";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -1622,7 +1622,12 @@ abbinamenti: con zucchine al posto della zucca
 note:
 #FINE
 
-Regole: grammi sempre per UNA porzione di Giada; "a occhio" per verdure e condimenti non pesati; per un ingrediente che non è nel catalogo aggiungi "| nuovo: Gruppo, kcal, P, C, G" con i valori per 100 g.`;
+PREPARAZIONI (cose fatte in quantità: muffin, granola, seitan, ragù, pane…): aggiungi sotto "nome" le righe
+tipo: preparazione
+rende: 12 pezzi, 840 g
+e scrivi le dosi della RICETTA INTERA. Per usare una preparazione dentro un'altra ricetta scrivi il suo nome con "(fatto in casa)", in g oppure in pz (es. "- Muffin alla banana (fatto in casa) | 1 pz").
+
+Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occhio" per verdure e condimenti non pesati; per un ingrediente che non è nel catalogo aggiungi "| nuovo: Gruppo, kcal, P, C, G" con i valori per 100 g.`;
   }
 
   async function copiaPerClaude() {
@@ -1640,16 +1645,23 @@ Regole: grammi sempre per UNA porzione di Giada; "a occhio" per verdure e condim
     if (!blocchi.length && /^\s*nome\s*:/im.test(t)) blocchi = [t];
     const num = s => { const n = parseFloat(String(s).replace(",", ".")); return isFinite(n) ? n : null; };
     return blocchi.map(b => {
-      const r = { nome: "", categoria: "", etichette: [], tempi: {}, ingr: [], passaggi: [], abbinamenti: "", note: "", avvisi: [] };
+      const r = { nome: "", tipo: "piatto", resa: null, categoria: "", etichette: [], tempi: {}, ingr: [], passaggi: [], abbinamenti: "", note: "", avvisi: [] };
       let sezione = "";
       b.split("\n").forEach(riga => {
         const l = riga.trim(); if (!l) return;
         const m = l.match(/^([a-zà ]+?)\s*(\([^)]*\))?\s*:\s*(.*)$/i);
         const chiave = m ? normNome(m[1]) : "";
-        if (m && ["nome", "categoria", "etichette", "tempi", "ingredienti", "procedimento", "abbinamenti", "possibili abbinamenti", "note"].includes(chiave)) {
+        if (m && ["nome", "tipo", "rende", "resa", "categoria", "etichette", "tempi", "ingredienti", "procedimento", "abbinamenti", "possibili abbinamenti", "note"].includes(chiave)) {
           const v = m[3].trim();
           sezione = chiave;
           if (chiave === "nome") r.nome = v;
+          else if (chiave === "tipo") r.tipo = /prepar/i.test(v) ? "preparazione" : "piatto";
+          else if (chiave === "rende" || chiave === "resa") {
+            const pz = v.match(/(\d+)\s*(pezz|pz|porz|muffin|biscott|polpett)/i), g = v.match(/(\d+(?:[.,]\d+)?)\s*(g|gr|grammi|kg)\b/i);
+            r.resa = { pezzi: pz ? parseInt(pz[1], 10) : null, peso: g ? Math.round(num(g[1]) * (/kg/i.test(g[2]) ? 1000 : 1)) : null };
+            if (!r.resa.pezzi && !r.resa.peso) r.avvisi.push(`Resa “${v}” non letta: scrivila tu`);
+            r.tipo = "preparazione";
+          }
           else if (chiave === "categoria") r.categoria = v;
           else if (chiave === "etichette") r.etichette = v.split(/[,;]/).map(x => x.trim()).filter(Boolean);
           else if (chiave === "tempi") {
@@ -1665,8 +1677,9 @@ Regole: grammi sempre per UNA porzione di Giada; "a occhio" per verdure e condim
           const q = (parti[1] || "").toLowerCase();
           if (/occhio|q\.?\s*b/.test(q)) { x.occhio = true; const n = q.match(/(\d+(?:[.,]\d+)?)\s*(g|ml)?/); if (n) x.g = num(n[1]); }
           else {
-            const n = q.match(/(\d+(?:[.,]\d+)?)\s*(g|gr|grammi|ml)?\b/);
-            if (n && (n[2] || /^\s*\d+(?:[.,]\d+)?\s*$/.test(q))) x.g = num(n[1]);
+            const n = q.match(/(\d+(?:[.,]\d+)?)\s*(g|gr|grammi|ml|pz|pezz[io])?\b/);
+            if (n && n[2] && /^p/.test(n[2])) { x.g = num(n[1]); x.pz = true; }
+            else if (n && (n[2] || /^\s*\d+(?:[.,]\d+)?\s*$/.test(q))) x.g = num(n[1]);
             else if (q) r.avvisi.push(`“${x.nome}”: quantità “${parti[1]}” non in grammi, scrivila tu`);
           }
           const nv = (parti[2] || "").match(/nuovo\s*:\s*(.*)$/i);
@@ -1721,7 +1734,7 @@ Regole: grammi sempre per UNA porzione di Giada; "a occhio" per verdure e condim
       if (cand && !x.nuovo && punteggioAlimento(cand, x.nome) >= 20) return { alimId: cand.id, modo: "proposto" };
       return { alimId: null, modo: "nuovo" };
     });
-    apriScheda(`<h3>${esc(r.nome || "Ricetta senza nome")}</h3>
+    apriScheda(`<h3>${esc(r.nome || "Ricetta senza nome")}</h3>${r.tipo === "preparazione" ? `<p class="small" style="margin:-6px 0 6px">🧺 Preparazione${r.resa ? ` · rende ${[r.resa.pezzi ? r.resa.pezzi + " pezzi" : "", r.resa.peso ? r.resa.peso + " g" : ""].filter(Boolean).join(" · ")}` : ""}</p>` : ""}
       <p class="muted small" style="margin:-6px 0 8px">${lette.length > 1 ? `Ricetta ${indice + 1} di ${lette.length} · ` : ""}Controlla gli ingredienti: verde = trovato nel catalogo, giallo = da confermare, rosa = da creare.</p>
       ${r.avvisi.length ? `<p class="fonte-valori">${r.avvisi.map(esc).join("<br>")}</p>` : ""}
       <div id="abLista"></div>
@@ -1729,7 +1742,7 @@ Regole: grammi sempre per UNA porzione di Giada; "a occhio" per verdure e condim
       const disegna = () => {
         $("#abLista", s).innerHTML = r.ingr.map((x, i) => {
           const sc = scelte[i], al = sc.alimId && trovaAlimento(sc.alimId);
-          const q = x.occhio ? "a occhio" + (x.g ? ` ~${x.g} g` : "") : (x.g != null ? x.g + " g" : "quantità da scrivere");
+          const q = x.occhio ? "a occhio" + (x.g ? ` ~${x.g} g` : "") : (x.g != null ? x.g + (x.pz ? " pz" : " g") : "quantità da scrivere");
           const stato = al ? (sc.modo === "auto" ? "ok" : "forse") : "nuovo";
           return `<div class="ab-riga ${stato}" data-i="${i}">
             <div class="ab-testo"><b>${esc(x.nome)}</b> <span class="muted small">${esc(q)}</span>
@@ -1756,8 +1769,12 @@ Regole: grammi sempre per UNA porzione di Giada; "a occhio" per verdure e condim
           if (!e) { e = { id: nuovoIdBreve(), nome: n }; cfg.etichette.push(e); cfgCambiata = true; }
           return e.id;
         });
-        const dati = { nome: r.nome, tipo: "piatto", catId: cat.catId, subId: cat.subId, etichette, tempi: r.tempi,
-          ingr: r.ingr.map((x, i) => ({ alimId: scelte[i].alimId, g: x.g, occhio: x.occhio })), passaggi: r.passaggi, abbinamenti: r.abbinamenti, note: r.note, voto: 0 };
+        const dati = { nome: r.nome, tipo: r.tipo, resa: r.tipo === "preparazione" ? (r.resa || {}) : null, catId: cat.catId, subId: cat.subId, etichette, tempi: r.tempi,
+          ingr: r.ingr.map((x, i) => {
+            const al = trovaAlimento(scelte[i].alimId), up = unitaPossibili(al);
+            const pz = !!x.pz && up.includes("pz");
+            return Object.assign({ alimId: scelte[i].alimId, g: x.pz && !pz ? null : x.g, occhio: x.occhio && !(al && al.prep) }, pz ? { pz: true } : {});
+          }), passaggi: r.passaggi, abbinamenti: r.abbinamenti, note: r.note, voto: 0 };
         chiudi();
         const apri = () => formRicetta(dati, false, () => { if (lette[indice + 1]) setTimeout(() => abbinaIngredienti(lette, indice + 1), 80); });
         if (cfgCambiata) salvaConfigRicette(cfg).then(apri, errore); else setTimeout(apri, 60);
