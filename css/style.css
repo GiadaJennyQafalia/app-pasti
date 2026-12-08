@@ -382,3 +382,14 @@ details.a-mano summary { font-size: .82rem; color: var(--muted); cursor: pointer
 .avviso-giorno { background: #F3D3C2; border-radius: 16px; padding: 10px 12px; margin-bottom: 10px; }
 .riga-ob { display: grid; grid-template-columns: 1fr 80px 14px 80px; gap: 6px; align-items: center; margin-top: 6px; font-size: .9rem; font-weight: 600; }
 .riga-ob input { text-align: center; }
+
+/* v0.20.0 · consumi */
+.chip.cons { background: #F3D3C2; color: var(--scuro); }
+.chip.cons[aria-pressed="true"] { background: var(--terra); color: #fff; }
+.barre-sett { display: grid; gap: 6px; }
+.bs-riga { display: grid; grid-template-columns: 52px 1fr 64px; gap: 8px; align-items: center; font-size: .82rem; }
+.bs-et { color: var(--muted); }
+.bs-traccia { display: flex; gap: 2px; height: 12px; background: #F1EBDF; border-radius: 999px; overflow: hidden; }
+.bs-c { background: var(--oliva); height: 100%; }
+.bs-p { background: #C9D6B8; height: 100%; }
+.bs-val { text-align: right; font-weight: 600; }
