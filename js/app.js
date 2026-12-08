@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.17.0";
+  const VERSIONE_APP = "0.18.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -20,7 +20,7 @@
 
   let sb = null, store = null, utente = null, casa = null;
   let prodotti = [], extra = [], prep = [], alimenti = [], pasti = {}, prom = [], varianti = [], ricette = [];
-  let catAperta = null, cercaRicette = "", filtroEtichetta = "", configRicette = null, configStime = null;
+  let catAperta = null, cercaRicette = "", filtroEtichetta = "", configRicette = null, configStime = null, configObiettivi = null;
   let config = {}, routine = {};
   let vistaPasti = "principali";
   let lunediVisto = null;
@@ -255,6 +255,7 @@
       return `<div class="cella fissa${iso === oggi ? " oggi" : ""}" data-giorno="${iso}" data-slot="${slot}">${testo}</div>`;
     };
     const principali = vistaPasti === "principali";
+    const ob = obiettivi();
     const nComprare = prodotti.filter(inSpesa).length + extra.filter(x => !x.fatto).length;
     const nRifare = prep.filter(prepBassa).length;
     view.innerHTML = `
@@ -267,9 +268,9 @@
       <div class="tabella">
         <div class="th"></div>${principali ? `<div class="th">Pranzo</div><div class="th">Cena</div>` : `<div class="th">Colazione</div><div class="th">Snack</div>`}
         ${giorni.map((d, i) => { const iso = isoData(d); return `
-          <div class="giorno${iso === oggi ? " oggi" : ""}">${GIORNI[i]}<small>${d.getDate()}</small></div>${principali ? cella(iso, "pranzo") + cella(iso, "cena") : cellaFissa(iso, "colazione") + cellaFissa(iso, "snack")}`; }).join("")}
+          <div class="giorno${iso === oggi ? " oggi" : ""}" data-gg="${iso}" role="button" aria-label="Giornata di ${GIORNI[i]} ${d.getDate()}">${GIORNI[i]}<small>${d.getDate()}</small>${palliniHtml(iso, ob)}</div>${principali ? cella(iso, "pranzo") + cella(iso, "cena") : cellaFissa(iso, "colazione") + cellaFissa(iso, "snack")}`; }).join("")}
       </div>
-      ${principali ? "" : `<p class="muted small" style="margin:8px 6px 0">↻ = si ripete ogni settimana. Tocca una cella per cambiarla solo quel giorno o modificare quella che si ripete.</p>`}
+      <p class="muted small" style="margin:8px 6px 0">${principali ? "" : "↻ = si ripete ogni settimana. Tocca una cella per cambiarla solo quel giorno o modificare quella che si ripete. "}Pallini G e F: verde in linea, giallo un po' fuori, rosso fuori, grigio incompleta. Tocca il giorno per i dettagli.</p>
       ${lunediVisto.getTime() !== lunediDi(new Date()).getTime() ? `<div class="azioni"><button class="btn" id="sOggi">Torna a questa settimana</button></div>` : ""}
       <div class="riepilogo">
         <button id="rSpesa"><b>${nComprare}</b>da comprare</button>
@@ -282,6 +283,7 @@
     $("#rPrep").onclick = () => { filtroLuogo = "casa"; vai("dispensa"); };
     view.querySelectorAll(".cella:not(.fissa)").forEach(c => c.onclick = () => formPasto(c.dataset.giorno, c.dataset.pasto));
     view.querySelectorAll(".cella.fissa").forEach(c => c.onclick = () => formFisso(c.dataset.giorno, c.dataset.slot));
+    view.querySelectorAll("[data-gg]").forEach(c => c.onclick = () => formGiornata(c.dataset.gg));
     scelta($("#sVista"), vistaPasti, v => { vistaPasti = v; renderSettimana(); });
   }
 
@@ -426,6 +428,7 @@
         <button type="button" class="btn" id="pTesto">+ A mano</button>
       </div>
       <div id="pIp"></div>
+      <p class="small muted" id="pBudget" style="margin:0 2px 12px"></p>
       ${destHtml(destDi(iso, pasto))}
       <label class="campo"><span>Nota (facoltativa)</span><input id="mNota" value="${esc(notaIniz)}" placeholder="es. porzione extra per domani" autocomplete="off"></label>
       <div class="campo"><span>Promemoria per questo pasto (alle 20:00)</span>
@@ -459,6 +462,9 @@
           } else { ic = "✍️"; sotto = `<span>a mano · non conta nei macro</span>`; }
           return `<div class="riga"><div class="info"><button class="apri" data-pi="${i}"><div class="nome" style="white-space:normal">${ic} ${esc(nomePiatto(x))}</div><div class="sotto">${sotto}</div></button></div>${btn}</div>`;
         }).join("")}</div>` : `<p class="muted small" style="margin:0 2px 4px">Ancora niente in questo pasto.</p>`;
+        const mgp = macroGiorno(iso), obp = obiettivi();
+        const rig = ["G", "F"].map(chi => { const b = budgetPasti(mgp[chi], obp[chi])[pasto], ha = !mgp[chi].mancano.includes(pasto); return `${chi === "G" ? "Giada" : "Francesco"} ≈ ${nInt(b.kcal)} kcal${ha ? ` (segnati ${nInt(mgp[chi].parti[pasto].kcal)})` : ""}`; });
+        $("#pBudget", s).innerHTML = `Budget ${pasto === "pranzo" ? "del pranzo" : "della cena"}: ${rig.join(" · ")}`;
         $("#pIp", s).innerHTML = !piatti.length && ip ? `<p class="muted small" style="margin:0 2px 8px">Se lo lasci vuoto vale: ${esc(ip)}</p>${ip === "Pizza" ? `<button type="button" class="btn" id="pPizza" style="width:100%;margin-bottom:10px">🍕 Segna la pizza (stima)</button>` : ""}` : "";
         const pp = $("#pPizza", s); if (pp) pp.onclick = () => { const p = S.pizza; salva([{ tipo: "stima", stima: "pizza", nome: p.nome, G: Object.assign({}, p.G), F: Object.assign({}, p.F) }]); };
         $("#rDest", s).hidden = !piatti.some(extraDi);
@@ -612,6 +618,137 @@
     });
   }
 
+  /* ---------- OBIETTIVI E MACRO DEL GIORNO ---------- */
+  const OBIETTIVI_BASE = {
+    G: { kcal: [1850, 1950], p: [90, 100], c: [210, 240], g: [55, 60] },
+    F: { kcal: [2950, 3050], p: [145, 155], c: [380, 420], g: [80, 90] }
+  };
+  function obiettivi() {
+    const o = JSON.parse(JSON.stringify(OBIETTIVI_BASE)), c = configObiettivi || {};
+    ["G", "F"].forEach(chi => { if (c[chi]) MACRO_K.forEach(k => { const v = c[chi][k]; if (Array.isArray(v) && v.length === 2) o[chi][k] = v.map(Number); }); });
+    return o;
+  }
+  const SLOT_GIORNO = ["colazione", "snack", "pranzo", "cena"];
+  const NOMI_SLOT_G = { colazione: "Colazione", snack: "Snack", pranzo: "Pranzo", cena: "Cena" };
+  const zeroM = () => ({ kcal: 0, p: 0, c: 0, g: 0 });
+  const sommaM = (a, b, f = 1) => { MACRO_K.forEach(k => a[k] += (Number(b[k]) || 0) * f); return a; };
+  const mediaRange = r => (r[0] + r[1]) / 2;
+
+  /* Valori di un piatto per una persona (null = per quella persona non conta) */
+  function macroPiatto(x, chi) {
+    if (x.tipo === "stima") { const v = x[chi] || {}; return (Number(v.kcal) || 0) > 0 ? sommaM(zeroM(), v) : null; }
+    if (x.tipo === "ric" || x.tipo === "avanzo") {
+      const n = Number(chi === "G" ? x.pG : x.pF) || 0; if (!n) return null;
+      const r = ricette.find(y => y.id === x.ricId); if (!r) return null;
+      const rr = Array.isArray(x.ingr) ? Object.assign({}, r, { ingr: x.ingr }) : r;
+      return sommaM(zeroM(), macroDi(righeRicetta(rr), chi), n);
+    }
+    return null;
+  }
+  /* Il sabato sera vuoto conta come la stima della pizza */
+  function piattiPerConto(iso, pasto) {
+    const l = piattiDi(iso, pasto);
+    if (!l.length && ipotesi(iso, pasto) === "Pizza") { const p = stimeConfig().pizza; return [{ tipo: "stima", stima: "pizza", nome: "Pizza", G: p.G, F: p.F, ipotesi: true }]; }
+    return l;
+  }
+  function valoriSlot(iso, slot, chi) {
+    if (slot === "colazione" || slot === "snack") {
+      const l = vociDelGiorno(iso, slot).voci[chi] || [];
+      if (!l.some(x => x.alimId && x.q)) return null;
+      const m = macroVoci(l); return { kcal: m.kcal, p: m.p, c: m.c, g: m.g };
+    }
+    let v = null;
+    piattiPerConto(iso, slot).forEach(x => { const m = macroPiatto(x, chi); if (m) v = sommaM(v || zeroM(), m); });
+    return v;
+  }
+  function macroGiorno(iso) {
+    const out = {};
+    ["G", "F"].forEach(chi => {
+      const parti = {}, mancano = [];
+      SLOT_GIORNO.forEach(s => { const v = valoriSlot(iso, s, chi); parti[s] = v || zeroM(); if (!v) mancano.push(s); });
+      out[chi] = { parti, mancano, tot: SLOT_GIORNO.reduce((t, s) => sommaM(t, parti[s]), zeroM()) };
+    });
+    return out;
+  }
+  /* Verde dentro il range, giallo fino al 10% fuori, rosso oltre. kcal e proteine contano sopra e sotto, C e G solo sopra */
+  function statoMacro(val, [min, max], k) {
+    if (val > max) return val <= max * 1.1 ? "giallo" : "rosso";
+    if ((k === "kcal" || k === "p") && val < min) return val >= min * 0.9 ? "giallo" : "rosso";
+    return "verde";
+  }
+  function statoGiorno(g, ob) {
+    if (g.mancano.length) return "grigio";
+    const s = ["kcal", "p"].map(k => statoMacro(g.tot[k], ob[k], k));
+    return s.includes("rosso") ? "rosso" : s.includes("giallo") ? "giallo" : "verde";
+  }
+  const TESTI_STATO = { verde: "in linea", giallo: "un po' fuori", rosso: "fuori", grigio: "incompleta" };
+  /* Budget dei pasti: (obiettivo medio − colazione − snack) diviso pranzo 45% / cena 55% */
+  function budgetPasti(g, ob) {
+    const resto = k => mediaRange(ob[k]) - g.parti.colazione[k] - g.parti.snack[k];
+    return { pranzo: { kcal: resto("kcal") * 0.45, p: resto("p") * 0.45 }, cena: { kcal: resto("kcal") * 0.55, p: resto("p") * 0.55 } };
+  }
+  const nInt = n => Math.round(n).toLocaleString("it-IT");
+  const palliniHtml = (iso, ob) => { const mg = macroGiorno(iso); return `<span class="pallini">${["G", "F"].map(chi => { const st = statoGiorno(mg[chi], ob[chi]); return `<i class="pal ${st}" aria-label="${chi === "G" ? "Giada" : "Francesco"}: ${TESTI_STATO[st]}">${chi}</i>`; }).join("")}</span>`; };
+
+  function formGiornata(iso) {
+    const mg = macroGiorno(iso), ob = obiettivi();
+    const d = new Date(iso + "T12:00:00");
+    const pizza = !piattiDi(iso, "cena").length && ipotesi(iso, "cena") === "Pizza";
+    const mancanti = SLOT_GIORNO.filter(s => mg.G.mancano.includes(s) || mg.F.mancano.includes(s));
+    const chiManca = s => ["G", "F"].filter(chi => mg[chi].mancano.includes(s)).map(chi => chi === "G" ? "Giada" : "Francesco").join(" e ");
+    const barra = (g, chi, k) => {
+      const [min, max] = ob[chi][k], tot = g.tot[k], scala = Math.max(tot, max * 1.15) || 1;
+      const st = g.mancano.length ? "grigio" : statoMacro(tot, [min, max], k);
+      const seg = SLOT_GIORNO.filter(s => g.parti[s][k] > 0).map(s => `<span class="seg seg-${s}" style="width:${(g.parti[s][k] / scala * 100).toFixed(2)}%" title="${NOMI_SLOT_G[s]} ${nInt(g.parti[s][k])}"></span>`).join("");
+      return `<div class="barra-m"><div class="barra-et"><b>${k === "kcal" ? "kcal" : k.toUpperCase()}</b><span>${nInt(tot)}${k === "kcal" ? "" : " g"} <small>/ ${min === max ? nInt(min) : nInt(min) + "–" + nInt(max)}</small>${st !== "grigio" ? ` <i class="pal mini ${st}" aria-hidden="true"></i>` : ""}</span></div>
+        <div class="traccia">${seg}<span class="obiettivo" style="left:${(min / scala * 100).toFixed(2)}%;width:${((max - min) / scala * 100).toFixed(2)}%"></span></div></div>`;
+    };
+    const persona = chi => {
+      const g = mg[chi], o = ob[chi], st = statoGiorno(g, o), b = budgetPasti(g, o);
+      const restoK = mediaRange(o.kcal) - g.parti.colazione.kcal - g.parti.snack.kcal - g.parti.pranzo.kcal;
+      const restoP = mediaRange(o.p) - g.parti.colazione.p - g.parti.snack.p - g.parti.pranzo.p;
+      return `<div class="persona giornata">
+        <div class="gt"><b>${chi === "G" ? "Giada" : "Francesco"}</b><span class="stato"><i class="pal ${st}" aria-hidden="true">${chi}</i> ${TESTI_STATO[st]}</span></div>
+        ${MACRO_K.map(k => barra(g, chi, k)).join("")}
+        <p class="small legenda">${SLOT_GIORNO.map(s => `<span><i class="leg seg-${s}"></i>${NOMI_SLOT_G[s]} ${g.mancano.includes(s) ? "—" : nInt(g.parti[s].kcal)}</span>`).join("")} <span class="muted">kcal</span></p>
+        <p class="small" style="margin:6px 2px 0">Budget (45/55): pranzo ≈ ${nInt(b.pranzo.kcal)} kcal · cena ≈ ${nInt(b.cena.kcal)} kcal</p>
+        <p class="small" style="margin:2px 2px 0"><b>Per la cena restano ≈ ${nInt(restoK)} kcal · P ${nInt(restoP)} g</b>${g.mancano.includes("cena") ? "" : ` <span class="muted">(cena segnata ≈ ${nInt(g.parti.cena.kcal)} kcal)</span>`}</p>
+      </div>`;
+    };
+    apriScheda(`<h3 style="text-transform:none">Giornata · ${esc(d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" }))}</h3>
+      ${mancanti.length ? `<div class="avviso-giorno"><p class="small" style="margin:0 0 6px">Giornata incompleta: mancano i valori di ${mancanti.map(s => `<b>${NOMI_SLOT_G[s].toLowerCase()}</b> (${chiManca(s)})`).join(", ")}.</p>
+        <div class="azioni-valori" style="margin:0">${mancanti.map(s => `<button type="button" class="btn piccolo" data-gm="${s}">${s === "pranzo" || s === "cena" ? "+ stima " + NOMI_SLOT_G[s].toLowerCase() : "Apri " + NOMI_SLOT_G[s].toLowerCase()}</button>`).join("")}</div></div>` : ""}
+      ${pizza ? `<p class="muted small" style="margin:0 2px 8px">Sabato sera vuoto: conto la pizza (stima).</p>` : ""}
+      ${persona("G")}${persona("F")}
+      <p class="muted small" style="margin:4px 2px 0">La fascia scura sulla barra è il vostro obiettivo. I piatti scritti a mano non contano.</p>
+      <div class="azioni"><button class="btn primario" id="gChiudi">Chiudi</button></div>`, (s, chiudi) => {
+      $("#gChiudi", s).onclick = chiudi;
+      s.querySelectorAll("[data-gm]").forEach(b => b.onclick = () => {
+        const sl = b.dataset.gm; chiudi();
+        setTimeout(() => sl === "pranzo" || sl === "cena" ? formStima(iso, sl, null) : formFisso(iso, sl), 60);
+      });
+    });
+  }
+
+  function formObiettivi() {
+    const ob = obiettivi();
+    apriScheda(`<h3>Obiettivi giornalieri</h3>
+      <p class="muted small" style="margin:-6px 0 12px">Da – a, per persona. Servono per i pallini della settimana e la scheda Giornata.</p>
+      ${["G", "F"].map(chi => `<div class="persona"><b>${chi === "G" ? "Giada" : "Francesco"}</b>
+        ${MACRO_K.map(k => `<div class="riga-ob"><span>${k === "kcal" ? "kcal" : k.toUpperCase() + " (g)"}</span><input inputmode="decimal" data-ob="${chi}|${k}|0" value="${ob[chi][k][0]}"><span>–</span><input inputmode="decimal" data-ob="${chi}|${k}|1" value="${ob[chi][k][1]}"></div>`).join("")}</div>`).join("")}
+      <div class="azioni"><button class="btn" id="oBase">Valori iniziali</button><button class="btn primario" id="oSalva">Salva</button></div>`, (s, chiudi) => {
+      $("#oBase", s).onclick = () => s.querySelectorAll("[data-ob]").forEach(i => { const [chi, k, j] = i.dataset.ob.split("|"); i.value = OBIETTIVI_BASE[chi][k][j]; });
+      $("#oSalva", s).onclick = async () => {
+        const dati = { G: {}, F: {} };
+        let ok = true;
+        s.querySelectorAll("[data-ob]").forEach(i => { const [chi, k, j] = i.dataset.ob.split("|"), n = Number(String(i.value).replace(",", ".")); if (!isFinite(n) || n < 0 || i.value.trim() === "") ok = false; (dati[chi][k] = dati[chi][k] || [])[j] = n; });
+        if (!ok) return toast("Controlla i numeri");
+        ["G", "F"].forEach(chi => MACRO_K.forEach(k => dati[chi][k].sort((a, b) => a - b)));
+        try { await store.collection("config").doc("obiettivi").set(dati); configObiettivi = dati; chiudi(); toast("Obiettivi salvati"); } catch (e) { errore(e); }
+      };
+    });
+  }
+
   /* ---------- PORZIONI E RICETTE NELLA SETTIMANA ---------- */
   const CATEGORIE = { carbo: "carboidrato", proteina: "proteina", grasso: "grasso", altro: "altro" };
   const FATTORI_BASE = { carbo: 1.7, proteina: 1.5, grasso: 1.5, altro: 1.5 };
@@ -678,6 +815,7 @@
       ${destHtml(st)}
       ${altreRic ? `<p class="muted small" id="rDestNota" style="margin:-4px 2px 10px">La destinazione degli avanzi vale per tutto il pasto.</p>` : ""}
       <div class="macro-box" id="rMacroP"></div>
+      <p class="small" id="rQuota" style="margin:-4px 2px 12px"></p>
       <h2 class="gruppo">Ingredienti</h2>
       <div class="azioni-valori"><button type="button" class="btn primario" id="rModGiorno">✏️ Modifica per questo giorno</button><button type="button" class="btn" id="rApri">Apri ricetta</button></div>
       <div id="rIngr"></div>
@@ -699,6 +837,10 @@
         $("#rModInfo", s).innerHTML = ingrGiorno ? `<span class="tag casa">✏️ modificata per questo giorno</span> <button type="button" class="link" id="rOriginale">torna alla ricetta originale</button>` : "";
         const ro = $("#rOriginale", s); if (ro) ro.onclick = () => { ingrGiorno = null; aggiorna(); toast("Tornata alla ricetta originale (salva per confermare)"); };
         $("#rMacroP", s).innerHTML = `<div><span>Giada</span>${macroTesto(mG)}</div><div><span>Francesco</span>${macroTesto(mF)}</div><p class="muted small" style="margin:4px 0 0">a porzione</p>`;
+        const mgq = macroGiorno(iso), obq = obiettivi();
+        const quota = (chi, m, n) => { if (!n || !m.kcal) return ""; const b = budgetPasti(mgq[chi], obq[chi])[pasto]; return `<span><b>${chi === "G" ? "Giada" : "Francesco"}</b> ${b.kcal > 0 ? Math.round(m.kcal * n / b.kcal * 100) + "% del budget " + (pasto === "pranzo" ? "del pranzo" : "della cena") + " · " : ""}${Math.round(m.p * n / mediaRange(obq[chi].p) * 100)}% delle proteine del giorno</span>`; };
+        const qG = quota("G", mG, num("cPG")), qF = quota("F", mF, num("cPF"));
+        $("#rQuota", s).innerHTML = qG || qF ? `<span class="muted">Sulla giornata</span><br>${[qG, qF].filter(Boolean).join("<br>")}` : "";
         $("#rIngr", s).innerHTML = ingr.length ? `<div class="lista" style="box-shadow:none;background:#F6F1E8">${ingr.map((x, i) => {
           const disp = trovaInDispensa(x.testo);
           return `<div class="riga"><div class="info"><div class="nome" style="white-space:normal">${esc(x.testo || x.nome)}${x.occhio ? ` <span class="muted small">a occhio${x.g ? ` (~${x.g} g a porzione)` : ""}</span>` : ` <span class="tag">${x.tot} g</span>`}</div>
@@ -2202,6 +2344,7 @@ Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occ
       <p class="muted small" style="margin:0 0 4px">Account: ${esc(utente.email)}</p>
       <div class="azioni" style="flex-direction:column">
         <button class="btn" id="iPorz">Porzioni di Francesco (moltiplicatori)</button>
+        <button class="btn" id="iObiettivi">Obiettivi giornalieri</button>
         <button class="btn" id="iStime">Stime veloci (pizza, fuori, asporto)</button>
         <button class="btn" id="iNotifiche">Notifiche su questo telefono: …</button>
         <button class="btn" id="iEsporta">Esporta dati (copia di sicurezza)</button>
@@ -2211,6 +2354,7 @@ Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occ
       $("#iEsporta", s).onclick = esporta;
       $("#iPorz", s).onclick = () => { formFattori(); };
       $("#iStime", s).onclick = () => { formStimeBase(); };
+      $("#iObiettivi", s).onclick = () => { formObiettivi(); };
       const bN = $("#iNotifiche", s);
       const aggiornaBN = async () => { bN.textContent = "Notifiche su questo telefono: " + ((await notificheAttive()) ? "attive ✓ (tocca per spegnere)" : "spente (tocca per attivare)"); };
       aggiornaBN();
@@ -2345,7 +2489,7 @@ Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occ
     store = window.APStore.creaStore(sb, casa);
     $("#tabs").hidden = false; $("#btnImpostazioni").hidden = false;
     store.collection("prodotti").onSnapshot(r => { prodotti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
-    store.collection("config").onSnapshot(r => { config = {}; routine = {}; configStime = null; r.docs.forEach(d => { if (d.id === "porzioni") config = d.data(); if (d.id === "stime") configStime = d.data(); if (d.id === "routine") routine = d.data(); if (d.id === "ricette") configRicette = d.data(); }); aggiornaVista(); }, errore);
+    store.collection("config").onSnapshot(r => { config = {}; routine = {}; configStime = null; configObiettivi = null; r.docs.forEach(d => { if (d.id === "porzioni") config = d.data(); if (d.id === "stime") configStime = d.data(); if (d.id === "obiettivi") configObiettivi = d.data(); if (d.id === "routine") routine = d.data(); if (d.id === "ricette") configRicette = d.data(); }); aggiornaVista(); }, errore);
     store.collection("ricette").onSnapshot(r => { ricette = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("varianti").onSnapshot(r => { varianti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("promemoria").onSnapshot(r => { prom = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);

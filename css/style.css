@@ -352,3 +352,33 @@ details.a-mano summary { font-size: .82rem; color: var(--muted); cursor: pointer
 .quattro { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 6px; }
 .quattro label span { display: block; font-size: .72rem; font-weight: 600; margin: 0 0 2px 4px; color: var(--oliva); }
 .quattro input { padding: 8px 6px; text-align: center; }
+
+/* v0.18.0 · obiettivi, pallini e Giornata */
+.tabella .giorno[data-gg] { cursor: pointer; }
+.pallini { display: flex; gap: 3px; margin-top: 5px; }
+.pal { display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; font: 700 .58rem/1 system-ui, sans-serif; font-style: normal; color: #fff; flex: none; }
+.pal.verde { background: #4F7A32; }
+.pal.giallo { background: #E2A923; color: var(--scuro); }
+.pal.rosso { background: #B3412C; }
+.pal.grigio { background: #D3CCBE; color: var(--scuro); }
+.pal.mini { width: 10px; height: 10px; vertical-align: 0; }
+.giornata .gt { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.giornata .stato { display: inline-flex; align-items: center; gap: 6px; font-size: .85rem; font-weight: 600; }
+.barra-m { margin-top: 8px; }
+.barra-et { display: flex; justify-content: space-between; align-items: baseline; font-size: .85rem; margin: 0 2px 3px; }
+.barra-et b { font-weight: 700; }
+.barra-et small { color: var(--muted); }
+.traccia { position: relative; display: flex; gap: 2px; height: 14px; background: #fff; border-radius: 999px; overflow: hidden; }
+.traccia .seg { height: 100%; }
+.traccia .seg:first-child { border-radius: 999px 0 0 999px; }
+.traccia .obiettivo { position: absolute; top: 0; bottom: 0; background: rgba(46, 42, 36, .14); border-left: 2px solid var(--scuro); border-right: 2px solid var(--scuro); }
+.seg-colazione { background: #C9D6B8; }
+.seg-snack { background: #A8B89A; }
+.seg-pranzo { background: #7D8F68; }
+.seg-cena { background: #4F5D3F; }
+.legenda { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 8px 2px 0; }
+.legenda span { display: inline-flex; align-items: center; gap: 4px; }
+.leg { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+.avviso-giorno { background: #F3D3C2; border-radius: 16px; padding: 10px 12px; margin-bottom: 10px; }
+.riga-ob { display: grid; grid-template-columns: 1fr 80px 14px 80px; gap: 6px; align-items: center; margin-top: 6px; font-size: .9rem; font-weight: 600; }
+.riga-ob input { text-align: center; }
