@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.18.0";
+  const VERSIONE_APP = "0.19.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -751,8 +751,38 @@
 
   /* ---------- PORZIONI E RICETTE NELLA SETTIMANA ---------- */
   const CATEGORIE = { carbo: "carboidrato", proteina: "proteina", grasso: "grasso", altro: "altro" };
-  const FATTORI_BASE = { carbo: 1.7, proteina: 1.5, grasso: 1.5, altro: 1.5 };
-  const fattori = () => Object.assign({}, FATTORI_BASE, config.fattori || {});
+  /* Porzione di Francesco (passo 6): i fattori sono il rapporto tra quello che resta per pranzo e cena
+     (obiettivo medio − colazione e snack della routine) di Francesco e quello di Giada, per carboidrati, proteine e grassi.
+     Un fattore si può ritoccare a mano (config porzioni → fattoriMano); vuoto = automatico. */
+  const NOMI_FATTORI = { carbo: ["Carboidrati", "c"], proteina: ["Proteine", "p"], grasso: ["Grassi", "g"] };
+  let calcolandoFattori = false, cacheFattori = null;
+  function routineMacro(chi) {
+    const t = zeroM(); let trovata = false;
+    ["colazione", "snack"].forEach(sl => { const l = (routine[sl] || {})[chi] || []; if (l.some(x => x.alimId && x.q)) { trovata = true; sommaM(t, macroVoci(l)); } });
+    return { t, trovata };
+  }
+  function fattoriCalcolati() {
+    if (cacheFattori) return cacheFattori;
+    calcolandoFattori = true;   // mentre calcolo la routine (che può contenere preparazioni) i fattori non servono
+    let rG, rF;
+    try { rG = routineMacro("G"); rF = routineMacro("F"); } finally { calcolandoFattori = false; }
+    const ob = obiettivi(), usaRoutine = rG.trovata && rF.trovata;
+    const resto = (chi, r, k) => mediaRange(ob[chi][k]) - (usaRoutine ? r.t[k] : 0);
+    const out = { usaRoutine, resti: {} };
+    const rapp = (nome, k) => {
+      const g = resto("G", rG, k), f = resto("F", rF, k), ok = g > 0 && f > 0;
+      out.resti[nome] = { G: g, F: f, ok };
+      out[nome] = ok ? f / g : mediaRange(ob.F[k]) / mediaRange(ob.G[k]);
+    };
+    rapp("carbo", "c"); rapp("proteina", "p"); rapp("grasso", "g"); rapp("kcal", "kcal");
+    cacheFattori = out; setTimeout(() => { cacheFattori = null; }, 0);   // vale per il disegno in corso
+    return out;
+  }
+  function fattori() {
+    const a = fattoriCalcolati(), m = config.fattoriMano || {}, out = { kcal: a.kcal };
+    Object.keys(NOMI_FATTORI).forEach(k => { out[k] = Number(m[k]) > 0 ? Number(m[k]) : a[k]; });
+    return out;
+  }
   /* Categoria di uno slot: quella scelta, altrimenti dedotta dal nome */
   function catSlot(x) {
     if (x.cat) return x.cat;
@@ -763,6 +793,7 @@
     return "altro";
   }
   const arrot = g => g >= 100 ? Math.round(g / 5) * 5 : Math.round(g);
+  const arrotF = g => g >= 20 ? Math.round(g / 5) * 5 : Math.round(g);   // grammi di Francesco: a 5 g sopra i 20 g
 
   /* Ingredienti calcolati: grammi a porzione per Giada e Francesco e totale da cucinare */
   function calcolaIngredienti(r, totG, totF) {
@@ -1531,14 +1562,18 @@
   const minTesto = m => { m = Number(m) || 0; if (!m) return ""; const h = Math.floor(m / 60), r = m % 60; return h ? `${h} h${r ? " " + r + " min" : ""}` : `${r} min`; };
   const tempoTotale = r => { const t = r.tempi || {}; return (Number(t.prep) || 0) + (Number(t.riposo) || 0) + (Number(t.cottura) || 0); };
 
-  /* Gruppo dell'alimento → moltiplicatore per la porzione di Francesco (provvisorio: nel passo 6 si calcola dai suoi obiettivi) */
+  /* Gruppo dell'alimento → fattore per la porzione di Francesco */
   function fattoreAlimento(al) {
+    if (calcolandoFattori) return 1;
     const f = fattori(), g = al && al.gruppo;
     if (g === "Carboidrati" || g === "Colazione e snack") return f.carbo;
     if (g === "Proteine" || g === "Legumi" || g === "Latticini") return f.proteina;
     if (g === "Grassi") return f.grasso;
     if (g === "Verdure" || g === "Frutta" || g === "Condimenti") return 1;
-    return f.altro;   // "Fatti in casa" e "Altro"
+    /* "Fatti in casa" e "Altro": mix pesato su quanto contano carboidrati, proteine e grassi nelle sue kcal */
+    const v = al && (al.kcal != null ? al : al.perPezzo);
+    if (v) { const wc = 4 * (Number(v.c) || 0), wp = 4 * (Number(v.p) || 0), wg = 9 * (Number(v.g) || 0), s = wc + wp + wg; if (s > 0) return (wc * f.carbo + wp * f.proteina + wg * f.grasso) / s; }
+    return f.kcal;
   }
   /* Grammi di Giada per un ingrediente: pesato oppure stima "a occhio" dell'alimento */
   const grammiG = (x, al) => x.occhio ? (x.g != null ? Number(x.g) : Number(al && al.occhio) || 0) : Number(x.g) || 0;
@@ -1584,7 +1619,7 @@
       const pz = !!x.pz;
       const g = pz ? Number(x.g) || 0 : grammiG(x, al);
       const f = fattoreAlimento(al);
-      const gF = x.occhio ? g : pz ? Math.round(g * f * 2) / 2 : arrot(g * f);
+      const gF = x.occhio ? g : pz ? Math.round(g * f * 2) / 2 : arrotF(g * f);
       return { x, al, nome: al ? al.nome : (x.nome || "ingrediente eliminato"), g, gF, occhio: !!x.occhio, pz };
     });
   }
@@ -2343,7 +2378,7 @@ Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occ
       <div class="codice">${esc(info.codice || "—")}</div>
       <p class="muted small" style="margin:0 0 4px">Account: ${esc(utente.email)}</p>
       <div class="azioni" style="flex-direction:column">
-        <button class="btn" id="iPorz">Porzioni di Francesco (moltiplicatori)</button>
+        <button class="btn" id="iPorz">Porzioni di Francesco</button>
         <button class="btn" id="iObiettivi">Obiettivi giornalieri</button>
         <button class="btn" id="iStime">Stime veloci (pizza, fuori, asporto)</button>
         <button class="btn" id="iNotifiche">Notifiche su questo telefono: …</button>
@@ -2364,15 +2399,26 @@ Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occ
   }
 
   function formFattori() {
-    const f = fattori();
+    const a = fattoriCalcolati(), mano = Object.assign({}, config.fattoriMano || {});
+    const fmt = n => n.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     apriScheda(`<h3>Porzioni di Francesco</h3>
-      <p class="muted small" style="margin:-6px 0 12px">Le ricette sono scritte con la porzione di Giada. Per Francesco i grammi vengono moltiplicati così (calcolati dai vostri obiettivi). Le verdure e gli ingredienti a occhio non contano.</p>
-      ${Object.entries(CATEGORIE).map(([k, n]) => `<label class="campo"><span>${n[0].toUpperCase() + n.slice(1)}</span><input type="number" step="0.1" min="0" data-f="${k}" value="${f[k]}"></label>`).join("")}
-      <div class="azioni"><button class="btn" id="fBase">Valori iniziali</button><button class="btn primario" id="fSalva">Salva</button></div>`, (s, chiudi) => {
-      $("#fBase", s).onclick = () => s.querySelectorAll("[data-f]").forEach(i => i.value = FATTORI_BASE[i.dataset.f]);
+      <p class="muted small" style="margin:-6px 0 10px">Le ricette sono scritte con la porzione di Giada. Per Francesco i grammi si moltiplicano per un fattore calcolato da quello che vi resta per pranzo e cena: obiettivo − colazione e snack della routine.</p>
+      ${a.usaRoutine ? "" : `<p class="small avviso-giorno">Manca la routine di colazione e snack fatta con "+ Alimento" per almeno uno di voi: per ora uso gli obiettivi interi.</p>`}
+      ${Object.entries(NOMI_FATTORI).map(([k, [nome]]) => { const r = a.resti[k]; return `<div class="persona">
+        <div class="gt" style="display:flex;justify-content:space-between;align-items:baseline"><b>${nome}</b><span class="small">automatico <b>×${fmt(a[k])}</b></span></div>
+        <p class="muted small" style="margin:2px 0 6px">${r.ok ? `per pranzo e cena restano: Giada ${nInt(r.G)} g · Francesco ${nInt(r.F)} g` : "uso il rapporto tra gli obiettivi interi"}</p>
+        <label class="riga-ob" style="grid-template-columns:1fr 100px"><span>Ritocco a mano</span><input inputmode="decimal" data-fm="${k}" value="${mano[k] ? String(mano[k]).replace(".", ",") : ""}" placeholder="auto"></label></div>`; }).join("")}
+      <p class="muted small" style="margin:4px 2px 0">Verdure, frutta, condimenti e ingredienti a occhio: ×1. "Altro" e preparazioni fatte in casa usate come ingrediente: un mix dei tre fattori in base a quanto contano carboidrati, proteine e grassi nelle loro kcal. Sopra i 20 g i grammi di Francesco sono arrotondati a 5 g.</p>
+      <div class="azioni"><button class="btn" id="fAuto">Tutti automatici</button><button class="btn primario" id="fSalva">Salva</button></div>`, (s, chiudi) => {
+      $("#fAuto", s).onclick = () => s.querySelectorAll("[data-fm]").forEach(i => i.value = "");
       $("#fSalva", s).onclick = async () => {
-        const nuovi = {}; s.querySelectorAll("[data-f]").forEach(i => nuovi[i.dataset.f] = Number(String(i.value).replace(",", ".")) || 1);
-        try { await store.collection("config").doc("porzioni").update({ fattori: nuovi }); config.fattori = nuovi; chiudi(); toast("Moltiplicatori salvati"); } catch (e) { errore(e); }
+        const nuovi = {}; let ok = true;
+        s.querySelectorAll("[data-fm]").forEach(i => {
+          const v = i.value.trim(); if (!v) { nuovi[i.dataset.fm] = null; return; }
+          const n = Number(v.replace(",", ".")); if (!isFinite(n) || n <= 0 || n > 5) ok = false; else nuovi[i.dataset.fm] = Math.round(n * 100) / 100;
+        });
+        if (!ok) return toast("Il ritocco va da 0,1 a 5 (vuoto = automatico)");
+        try { await store.collection("config").doc("porzioni").update({ fattoriMano: nuovi }); config.fattoriMano = nuovi; chiudi(); toast("Porzioni di Francesco salvate"); } catch (e) { errore(e); }
       };
     });
   }
