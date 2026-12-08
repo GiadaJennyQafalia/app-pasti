@@ -393,3 +393,12 @@ details.a-mano summary { font-size: .82rem; color: var(--muted); cursor: pointer
 .bs-c { background: var(--oliva); height: 100%; }
 .bs-p { background: #C9D6B8; height: 100%; }
 .bs-val { text-align: right; font-weight: 600; }
+
+/* v0.21.0 · offerte */
+.offerte-vuote { background: var(--card, #fff); border-radius: 20px; padding: 14px 16px; box-shadow: 0 1px 0 rgba(46,42,36,.04); }
+.gruppo-testa { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.gruppo-testa .gruppo { margin-bottom: 8px; }
+.tag.sconto { background: var(--terra); color: #fff; }
+.tag.coupon { background: #4F5D3F; color: var(--crema); }
+.altre-off { margin-top: 10px; }
+.altre-off summary { cursor: pointer; font-weight: 600; font-size: .9rem; margin: 0 4px 8px; color: var(--oliva); }
