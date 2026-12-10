@@ -422,3 +422,6 @@ details.sezione > .lista, details.sezione > p + .lista { margin-top: 6px; }
 .mov-blocco { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 2px; }
 .mov-voce { background: #F1EBDF; border-radius: 999px; padding: 4px 10px; font-size: .88rem; font-weight: 600; }
 .storico-el { margin: -6px 2px 12px; }
+
+/* v0.24.0 · prepara con Claude */
+.btn.claude-sett { width: 100%; margin: 8px 0 4px; background: var(--card); }

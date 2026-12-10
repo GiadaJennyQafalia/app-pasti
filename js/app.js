@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.23.1";
+  const VERSIONE_APP = "0.24.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -265,6 +265,7 @@
         <button id="sDopo" aria-label="Settimana dopo">›</button>
       </div>
       <div class="interruttore" id="sVista"><button data-v="principali">Pranzo · Cena</button><button data-v="fissi">Colazione · Snack</button></div>
+      <button class="btn claude-sett" id="sClaude">🤖 Prepara la settimana con Claude</button>
       <div class="tabella">
         <div class="th"></div>${principali ? `<div class="th">Pranzo</div><div class="th">Cena</div>` : `<div class="th">Colazione</div><div class="th">Snack</div>`}
         ${giorni.map((d, i) => { const iso = isoData(d); return `
@@ -276,6 +277,7 @@
         <button id="rSpesa"><b>${nComprare}</b>da comprare</button>
         <button id="rPrep"><b>${nRifare}</b>da rifare in casa</button>
       </div>`;
+    $("#sClaude").onclick = preparaConClaude;
     $("#sPrima").onclick = () => { lunediVisto = piuGiorni(lunediVisto, -7); renderSettimana(); };
     $("#sDopo").onclick = () => { lunediVisto = piuGiorni(lunediVisto, 7); renderSettimana(); };
     const so = $("#sOggi"); if (so) so.onclick = () => { lunediVisto = null; renderSettimana(); };
@@ -537,7 +539,8 @@
   const STIME_BASE = {
     pizza: { nome: "Pizza", icona: "🍕", G: { kcal: 840, p: 32, c: 115, g: 28 }, F: { kcal: 1232, p: 48, c: 170, g: 40 } },
     fuori: { nome: "Cena fuori", icona: "🍴", G: { kcal: 882, p: 40, c: 95, g: 38 }, F: { kcal: 1268, p: 60, c: 140, g: 52 } },
-    asporto: { nome: "Asporto", icona: "🥡", G: { kcal: 835, p: 35, c: 95, g: 35 }, F: { kcal: 1230, p: 55, c: 140, g: 50 } }
+    asporto: { nome: "Asporto", icona: "🥡", G: { kcal: 835, p: 35, c: 95, g: 35 }, F: { kcal: 1230, p: 55, c: 140, g: 50 } },
+    libero: { nome: "Pasto libero", icona: "🥪", G: { kcal: 580, p: 25, c: 75, g: 20 }, F: { kcal: 870, p: 40, c: 110, g: 30 } }
   };
   function stimeConfig() {
     const s = JSON.parse(JSON.stringify(STIME_BASE)), c = configStime || {};
@@ -2490,6 +2493,125 @@ e scrivi le dosi della RICETTA INTERA. Per usare una preparazione dentro un'altr
 
 Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occhio" per verdure e condimenti non pesati; per un ingrediente che non è nel catalogo aggiungi "| nuovo: Gruppo, kcal, P, C, G" con i valori per 100 g.`;
   }
+
+  /* ---------- PREPARA LA SETTIMANA CON CLAUDE ----------
+     Testo da incollare in una chat con Claude: Claude prima fa le domande sulla settimana, poi propone il piano
+     nel formato #PIANO … #FINE (+ al massimo 2 ricette nuove #RICETTA) e una stima della spesa. */
+  async function copiaTestoClaude(t, msg) {
+    try { await navigator.clipboard.writeText(t); toast(msg || "Copiato: incollalo nella chat con Claude"); return; } catch (e) { /* niente appunti: mostro il testo */ }
+    apriScheda(`<h3>Per Claude</h3><p class="muted small" style="margin:-6px 0 8px">Seleziona tutto e copia.</p><textarea id="ctTesto" rows="14" readonly>${esc(t)}</textarea><div class="azioni"><button class="btn primario" id="ctOk">Fatto</button></div>`, (s, chiudi) => {
+      const ta = $("#ctTesto", s); ta.focus(); ta.select(); $("#ctOk", s).onclick = chiudi;
+    });
+  }
+  const testoPuro = s => String(s ?? "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  const GIORNI_PIANO = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"];
+  function descriviPasto(iso, pasto) {
+    const l = piattiDi(iso, pasto);
+    if (!l.length) return ipotesi(iso, pasto) === "Pizza" ? "vuoto (di solito pizza)" : "vuoto";
+    return l.map(x => {
+      if (x.tipo === "ric") return `${nomePiatto(x)} (G${x.pG} F${x.pF}${extraDi(x) ? `, avanzi G${x.extraG || 0} F${x.extraF || 0}` : ""})`;
+      if (x.tipo === "avanzo") return `${nomePiatto(x)} (G${x.pG} F${x.pF})`;
+      if (x.tipo === "stima") return `${x.nome} (stima)`;
+      return x.nome + " (scritto a mano)";
+    }).join(" + ") + " — GIÀ SEGNATO";
+  }
+  function testoSettimanaPerClaude(lunedi) {
+    const giorni = [...Array(7)].map((_, i) => piuGiorni(lunedi, i)), dataBreve = d => d.toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit" });
+    const ob = obiettivi(), cfg = cfgRic();
+    const nomeCat = r => { const c = cfg.categorie.find(x => x.id === r.catId); if (!c) return ""; const s = (c.sub || []).find(x => x.id === r.subId); return c.nome + (s ? " > " + s.nome : ""); };
+    const nomiEt = r => (r.etichette || []).map(id => (cfg.etichette.find(e => e.id === id) || {}).nome).filter(Boolean);
+    const persona = chi => {
+      const r = routineMacro(chi).t, n = chi === "G" ? "Giada" : "Francesco", o = ob[chi];
+      const resto = mediaRange(o.kcal) - r.kcal, restoP = mediaRange(o.p) - r.p;
+      return `- ${n}: ${o.kcal[0]}–${o.kcal[1]} kcal · P ${o.p[0]}–${o.p[1]} g · C ${o.c[0]}–${o.c[1]} g · G ${o.g[0]}–${o.g[1]} g. Colazione + snack della routine ≈ ${nInt(r.kcal)} kcal, P ${nInt(r.p)} g → pranzo ≈ ${nInt(resto * 0.45)} kcal (P ${nInt(restoP * 0.45)} g), cena ≈ ${nInt(resto * 0.55)} kcal (P ${nInt(restoP * 0.55)} g)`;
+    };
+    const piatti = ricette.filter(r => r.tipo !== "preparazione").sort((a, b) => a.nome.localeCompare(b.nome, "it"));
+    const rigaRic = r => {
+      const righe = righeRicetta(r), mG = macroDi(righe, "G"), mF = macroDi(righe, "F");
+      const t = r.tempi || {}, tot = (Number(t.prep) || 0) + (Number(t.riposo) || 0) + (Number(t.cottura) || 0);
+      const princ = righe.filter(l => !l.occhio).sort((a, b) => b.g - a.g).slice(0, 5).map(l => l.nome).concat(righe.filter(l => l.occhio).slice(0, 2).map(l => l.nome));
+      return `- ${r.nome}${nomeCat(r) ? " · " + nomeCat(r) : ""}${nomiEt(r).length ? " · " + nomiEt(r).join(", ") : ""} · ≈ ${nInt(mG.kcal)} kcal e P ${nInt(mG.p)} g a porzione di Giada (Francesco ≈ ${nInt(mF.kcal)} kcal)${tot ? ` · ${tot} min` : ""}${r.voto ? ` · voto ${r.voto}/5` : ""} · ${princ.join(", ")}`;
+    };
+    const prepar = ricette.filter(r => r.tipo === "preparazione").map(r => r.nome);
+    const scorte = LUOGHI.map(l => [l.nome, prodotti.filter(p => p.luogo === l.id && (p.modo === "livello" ? (p.livello ?? 3) > 0 : Number(p.qta) > 0))]).filter(([, l]) => l.length)
+      .map(([n, l]) => `- ${n}: ${l.map(p => `${p.nome} (${testoPuro(qtaDisp(p))})`).join("; ")}`);
+    const scadono = prodotti.filter(p => { const g = giorniAllaScadenza(p); return g !== null && g <= 7; }).sort((a, b) => giorniAllaScadenza(a) - giorniAllaScadenza(b))
+      .map(p => `${p.nome} (${giorniAllaScadenza(p) < 0 ? "scaduto" : giorniAllaScadenza(p) === 0 ? "oggi" : "tra " + giorniAllaScadenza(p) + " g"})`);
+    const fatti = prep.filter(x => !/^Pranzo pronto:/i.test(x.nome) && Number(x.qta) > 0).map(x => `${x.nome} (${fmtQta(x)})`);
+    const pronti = prep.filter(x => /^Pranzo pronto:/i.test(x.nome) && Number(x.qta) > 0).map(x => `${x.nome.replace(/^Pranzo pronto:\s*/i, "")} (${fmtQta(x)})`);
+    const [m4da] = settimanaDa(-4), [, m4a] = settimanaDa(-1), cons = consumiPeriodo(m4da, m4a);
+    const usati = Object.entries(cons).map(([id, v]) => [id, (v.g + v.gPrev) / 4, (v.pz + v.pzPrev) / 4]).filter(([, g, pz]) => g || pz)
+      .sort((a, b) => (b[1] + b[2] * 50) - (a[1] + a[2] * 50)).slice(0, 15).map(([id, g, pz]) => `${nomeAlimId(id)} ~${testoQta({ g, pz })}`);
+    const da14 = isoData(piuGiorni(new Date(), -14));
+    const finiti = [...new Set(movimenti.filter(m => m.tipo === "finito" && m.giorno >= da14).map(m => m.nome))];
+    const off = offerteValide().map(o => `- ${o.prodotto}: ${euro(o.prezzo)}${o.perKg ? "/kg" : ""}${scontoDi(o) ? ` (−${scontoDi(o)}%)` : ""}${o.tipo === "coupon" ? ", coupon" : ""}${o.alimId ? ` → ${nomeAlimId(o.alimId)}` : ""}, fino al ${dataBreve(new Date(o.al + "T12:00:00"))}`);
+    return `APP PASTI · prepariamo la settimana ${dataBreve(giorni[0])} – ${dataBreve(giorni[6])} (dati del ${new Date().toLocaleDateString("it-IT")})
+
+Ciao Claude! Aiutami a preparare il piano di pranzi e cene per me (Giada) e Francesco.
+
+PRIMA DI PROPORRE IL PIANO fammi queste domande e aspetta le mie risposte:
+1. Avete voglia di qualcosa in particolare, in qualche giorno?
+2. In quali giorni siete a casa e potete fare piatti a lunga cottura?
+3. In quali giorni avete poco tempo e servono ricette veloci?
+4. Ci sono pasti liberi o fuori (es. passeggiata con i panini, cena fuori, asporto)?
+5. ${off.length ? "Le offerte qui sotto sono già aggiornate: vuoi aggiungere altro?" : "Mi mandi gli screenshot del volantino Lidl e dei coupon di Lidl Plus?"}
+
+REGOLE
+- Pianifica solo PRANZI e CENE: colazione e snack sono già decisi (routine).
+- I pasti "GIÀ SEGNATO" restano così: riempi solo quelli vuoti.
+- Usa soprattutto le NOSTRE RICETTE (nomi esatti). Puoi proporne al massimo 2 nuove: scrivile dopo il piano nel formato #RICETTA (in fondo).
+- Avanzi: le cene da domenica a giovedì fanno porzioni extra (di solito G1 F1) per il pranzo del giorno dopo, che è al lavoro. La cena del venerdì è senza avanzi. I pranzi di sabato e domenica sono liberi.
+- Il sabato sera di solito è pizza.
+- Se una cena non lascia avanzi adatti al pranzo (es. una minestra), il pranzo dopo è un pranzo pronto dal freezer (elenco sotto) oppure un pranzo veloce (couscous, panini, insalatona…).
+- Usa prima ciò che scade, poi le offerte; alterna proteine animali, vegetali e latticini.
+- Le preparazioni in quantità (muffin, cereali, seitan, ragù…) si fanno nel weekend.
+- Porzioni: le ricette sono scritte per una porzione di Giada; quella di Francesco l'app la calcola da sola.
+- Alla fine aggiungi una riga "STIMA SPESA: ~N €" indicativa (budget 70–80 € a settimana), usando i prezzi delle offerte dove ci sono.
+
+SETTIMANA
+${giorni.map((d, i) => { const iso = isoData(d); return `- ${GIORNI_PIANO[i]} ${dataBreve(d)} · pranzo: ${descriviPasto(iso, "pranzo")} · cena: ${descriviPasto(iso, "cena")}`; }).join("\n")}
+
+OBIETTIVI GIORNALIERI E BUDGET DEI PASTI (pranzo 45%, cena 55% di quello che resta dopo colazione e snack)
+${persona("G")}
+${persona("F")}
+
+LE NOSTRE RICETTE (piatti)
+${piatti.length ? piatti.map(rigaRic).join("\n") : "- (ancora nessuna)"}
+${prepar.length ? `Preparazioni fatte in casa (usabili come ingrediente): ${prepar.join("; ")}` : ""}
+
+DISPENSA
+${scorte.length ? scorte.join("\n") : "- (vuota o non aggiornata)"}
+Scadono entro 7 giorni: ${scadono.length ? scadono.join("; ") : "niente"}
+Fatti in casa: ${fatti.length ? fatti.join("; ") : "niente"}
+Pranzi pronti nel freezer: ${pronti.length ? pronti.join("; ") : "nessuno"}
+
+COSA USIAMO
+Più usati a settimana (media delle 4 settimane precedenti, dal piano): ${usati.length ? usati.join("; ") : "ancora pochi dati"}
+Finiti nelle ultime 2 settimane: ${finiti.length ? finiti.join("; ") : "niente registrato"}
+
+OFFERTE VALIDE
+${off.length ? off.join("\n") : "- nessuna importata (vedi domanda 5)"}
+
+FORMATO DELLA RISPOSTA (dopo le mie risposte)
+#PIANO
+lun cena: Curry di ceci | G1 F1 | avanzi G1 F1
+mar pranzo: dal freezer: Gulash | G1 F1
+mar cena: Pollo al forno + Insalata mista | G1 F1 | avanzi G1 F1
+mer pranzo: veloce: Couscous con verdure | G1 F1
+mer cena: Minestrone | G1 F1
+ven cena: Orata al forno + Patate | G1 F1
+sab pranzo: libero: panini per la passeggiata
+sab cena: pizza
+dom pranzo: libero
+#FINE
+STIMA SPESA: ~65 €
+
+Una riga per pasto: giorno (lun…dom) + pranzo/cena, poi i piatti uniti da " + " con i nomi esatti delle ricette, le porzioni (G = Giada, F = Francesco) e gli avanzi per il giorno dopo. Il pranzo con gli avanzi della cena di ieri non va scritto: lo aggiunge l'app. Parole speciali: "dal freezer: …", "veloce: …", "libero: …", "pizza", "fuori: …", "asporto: …". Non riscrivere i pasti già segnati.
+
+RICETTE NUOVE (al massimo 2, dopo il piano): categorie, etichette, alimenti del catalogo e formato
+${testoPerClaude().split("\n").slice(2).join("\n")}`;
+  }
+  const preparaConClaude = () => copiaTestoClaude(testoSettimanaPerClaude(lunediVisto || lunediDi(new Date())), "Copiato: incollalo in una chat con Claude e rispondi alle sue domande");
 
   async function copiaPerClaude() {
     const t = testoPerClaude();
