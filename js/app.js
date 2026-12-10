@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.23.0";
+  const VERSIONE_APP = "0.23.1";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -2694,8 +2694,11 @@ Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occ
       </label>`;
     view.innerHTML = `
       ${notificheAvviso()}
-      ${gruppi.length ? gruppi.map(([t, l]) => `<h2 class="gruppo">${t}</h2><div class="lista">${l.map(riga).join("")}</div>`).join("")
+      ${gruppi.length ? gruppi.map(([t, l]) => t === "Fatti"
+          ? sezioneHtml("prom:fatti", "Fatti", `<div class="lista">${l.map(riga).join("")}</div>`, sezioneAperta("prom:fatti", false, false), `<span class="sez-info"><span class="n">${l.length}</span></span>`)
+          : `<h2 class="gruppo">${t}</h2><div class="lista">${l.map(riga).join("")}</div>`).join("")
         : `<div class="vuoto"><b>Nessun promemoria</b>Premi + per crearne uno, oppure aggiungilo da un piatto nella scheda Settimana.</div>`}`;
+    collegaSezioni(view, false);
     view.querySelectorAll("[data-pfatto]").forEach(c => c.onchange = () => store.collection("promemoria").doc(c.dataset.pfatto).update({ fatto: c.checked, fattoTs: Date.now() }).catch(errore));
     view.querySelectorAll("[data-cal]").forEach(b => b.onclick = e => { e.preventDefault(); const x = prom.find(p => p.id === b.dataset.cal); if (x) aggiungiAlCalendario({ titolo: titoloProm(x), ts: x.ts }); });
     view.querySelectorAll("[data-apri-prom]").forEach(b => b.onclick = e => { e.preventDefault(); formPromemoria(prom.find(p => p.id === b.dataset.apriProm)); });
