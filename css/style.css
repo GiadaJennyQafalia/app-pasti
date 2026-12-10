@@ -416,3 +416,9 @@ details.sezione[open] > summary { border-radius: 18px 18px 6px 6px; }
 .sez-info .n { background: #F1EBDF; border-radius: 999px; padding: 2px 8px; font-size: .78rem; font-weight: 700; }
 details.sezione > .lista, details.sezione > p + .lista { margin-top: 6px; }
 .sotto-gruppo { margin: 10px 8px 4px; font-size: .74rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--oliva); }
+
+/* v0.23.0 · storico */
+.storico-riassunto { background: var(--card); border-radius: 20px; padding: 4px 12px 12px; }
+.mov-blocco { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 2px; }
+.mov-voce { background: #F1EBDF; border-radius: 999px; padding: 4px 10px; font-size: .88rem; font-weight: 600; }
+.storico-el { margin: -6px 2px 12px; }

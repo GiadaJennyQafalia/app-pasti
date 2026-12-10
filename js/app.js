@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.22.0";
+  const VERSIONE_APP = "0.23.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -116,7 +116,7 @@
   function render() {
     if (vista === "settimana") { $("#fab").hidden = true; return renderSettimana(); }
     const fab = $("#fab");
-    fab.hidden = !(vista === "dispensa" && filtroLuogo !== "consumi" || vista === "promemoria" || vista === "ricette");
+    fab.hidden = !(vista === "dispensa" && filtroLuogo !== "consumi" && filtroLuogo !== "storico" || vista === "promemoria" || vista === "ricette");
     if (vista === "dispensa") renderDispensa();
     else if (vista === "spesa") renderSpesa();
     else if (vista === "ricette") renderRicette();
@@ -931,16 +931,110 @@
         <button class="chip casa" data-v="casa">Fatti in casa<span class="n">${prep.length}</span></button>
         <button class="chip alim" data-v="alimenti">Alimenti<span class="n">${alimenti.length}</span></button>
         <button class="chip cons" data-v="consumi">📊 Consumi</button>
+        <button class="chip cons" data-v="storico">🕓 Storico</button>
         ${LUOGHI.map(l => `<button class="chip" data-v="${l.id}">${esc(l.nome)}<span class="n">${conta(l.id)}</span></button>`).join("")}
       </div>
-      ${filtroLuogo === "casa" || filtroLuogo === "consumi" ? "" : `<input class="cerca" id="cerca" type="search" placeholder="${filtroLuogo === "alimenti" ? "Cerca un alimento…" : "Cerca un prodotto…"}" value="${esc(testoCerca)}" autocomplete="off">`}
+      ${filtroLuogo === "casa" || filtroLuogo === "consumi" || filtroLuogo === "storico" ? "" : `<input class="cerca" id="cerca" type="search" placeholder="${filtroLuogo === "alimenti" ? "Cerca un alimento…" : "Cerca un prodotto…"}" value="${esc(testoCerca)}" autocomplete="off">`}
       <div id="elenco"></div>`;
     view.querySelectorAll("#chips .chip").forEach(c => {
       c.setAttribute("aria-pressed", String(c.dataset.v === filtroLuogo));
-      c.onclick = () => { filtroLuogo = c.dataset.v; $("#fab").hidden = filtroLuogo === "consumi"; renderDispensa(); };
+      c.onclick = () => { filtroLuogo = c.dataset.v; $("#fab").hidden = filtroLuogo === "consumi" || filtroLuogo === "storico"; renderDispensa(); };
     });
     const ce = $("#cerca"); if (ce) ce.oninput = e => { testoCerca = e.target.value; renderElenco(); };
     renderElenco();
+  }
+
+  /* ---------- REGISTRO DEI CAMBIAMENTI (Storico) ----------
+     Ogni −/+, cambio di livello, "Preso", prodotto nuovo/eliminato, preparazione rifatta viene segnato in "movimenti".
+     I tocchi ripetuti sullo stesso prodotto, della stessa persona, entro 2 minuti diventano un solo movimento. */
+  let movimenti = [], configPersone = null, settStorico = 0;
+  const ultimoMov = {};
+  function chiSono() {
+    const m = (configPersone || {})[utente && utente.id]; if (m) return m;
+    const e = (utente && utente.email) || ""; return e ? e.split("@")[0] : "?";
+  }
+  const siglaChi = c => c === "Giada" ? "G" : c === "Francesco" ? "F" : String(c || "?").slice(0, 1).toUpperCase();
+  function tipoCambio(da, a, livello) {
+    da = Number(da) || 0; a = Number(a) || 0;
+    if (a === da) return null;
+    if (a === 0) return "finito";
+    if (a < da) return "usato";
+    return livello ? "comprato" : "aggiunto";
+  }
+  async function registra(m) {
+    const ora = Date.now(), chi = chiSono(), k = (m.prep ? "prep:" : "") + m.prodId, u = ultimoMov[k];
+    const unibili = ["usato", "aggiunto", "finito", "comprato"];
+    try {
+      /* si uniscono solo i tocchi (−/+ e livello); "Preso", modifiche dalla scheda, nuovo, eliminato e rifatto restano separati */
+      const vicino = u && u.id && !u.separato && !m.separato && u.chi === chi && ora - u.ts < 120000 && !!u.livello === !!m.livello && unibili.includes(m.tipo) && unibili.includes(u.tipo);
+      if (vicino) {
+        const tipo = tipoCambio(u.da, m.a, m.livello);
+        if (!tipo) { await store.collection("movimenti").doc(u.id).delete(); delete ultimoMov[k]; return; }   // tornato com'era
+        await store.collection("movimenti").doc(u.id).update({ a: m.a, tipo, ts: ora, giorno: oggiISO() });
+        Object.assign(u, { a: m.a, tipo, ts: ora });
+        return;
+      }
+      const dati = { ts: ora, giorno: oggiISO(), tipo: m.tipo, prodId: m.prodId, prep: !!m.prep, nome: m.nome || "", da: m.da ?? null, a: m.a ?? null, unita: m.unita || "", livello: !!m.livello, chi, uid: utente ? utente.id : null };
+      const ref = await store.collection("movimenti").add(dati);
+      ultimoMov[k] = Object.assign({ id: ref && ref.id, separato: !!m.separato }, dati);
+    } catch (e) { console.warn("registro", e); }   // il registro non deve mai bloccare l'app
+  }
+  const TIPI_MOV = { finito: "finito", usato: "usato", aggiunto: "aggiunto", comprato: "comprato", nuovo: "nuovo", eliminato: "eliminato", rifatto: "rifatto" };
+  const valMov = (m, v) => v == null ? "—" : m.livello ? LIVELLI[v] : `${(Math.round(Number(v) * 10) / 10).toLocaleString("it-IT")}${m.unita ? " " + m.unita : ""}`;
+  const oraMov = m => new Date(m.ts).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+  function testoMov(m) {
+    if (m.tipo === "nuovo") return `aggiunto alla dispensa${m.a != null ? " (" + valMov(m, m.a) + ")" : ""}`;
+    if (m.tipo === "eliminato") return "eliminato";
+    return `${valMov(m, m.da)} → ${valMov(m, m.a)}`;
+  }
+
+  function renderStorico(el) {
+    const [da, a] = settimanaDa(settStorico);
+    const lista = movimenti.filter(m => m.giorno >= da && m.giorno <= a).sort((x, y) => y.ts - x.ts);
+    const etich = `${new Date(da + "T12:00:00").getDate()} – ${new Date(a + "T12:00:00").toLocaleDateString("it-IT", { day: "numeric", month: "short" })}`;
+    const voce = m => `<span class="mov-voce">${esc(m.nome)} <span class="muted small">${esc(giornoBreve(m.giorno))} · ${esc(siglaChi(m.chi))}</span></span>`;
+    const blocco = (titolo, tipi) => { const l = lista.filter(m => tipi.includes(m.tipo)); return l.length ? `<p class="sotto-gruppo">${titolo} (${l.length})</p><div class="mov-blocco">${l.map(voce).join("")}</div>` : ""; };
+    const giorni = [...new Set(lista.map(m => m.giorno))];
+    const tutti = giorni.map(g => `<p class="sotto-gruppo">${esc(new Date(g + "T12:00:00").toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "short" }))}</p><div class="lista">${lista.filter(m => m.giorno === g).map(m => `<div class="riga"><div class="info"><div class="nome" style="white-space:normal">${esc(m.nome)}${m.prep ? ` <span class="tag casa">fatto in casa</span>` : ""}</div>
+      <div class="sotto"><span class="muted">${oraMov(m)}</span><span class="tag${m.tipo === "finito" ? " warn" : ""}">${TIPI_MOV[m.tipo] || m.tipo}</span><span>${esc(testoMov(m))}</span><span class="muted">${esc(siglaChi(m.chi))}</span></div></div></div>`).join("")}</div>`).join("");
+    el.innerHTML = `
+      <div class="sett-nav"><button class="freccia" id="stPrima" aria-label="Settimana prima">‹</button><b>${esc(etich)}</b><button class="freccia" id="stDopo" aria-label="Settimana dopo">›</button></div>
+      <p class="muted small" style="margin:6px 4px 10px">Si segna da solo quando usi −/+, cambi un livello, premi "Preso" in Spesa, aggiungi, elimini o rifai qualcosa. G = Giada, F = Francesco.</p>
+      ${lista.length ? `<div class="storico-riassunto">${blocco("Finiti", ["finito"])}${blocco("Comprati", ["comprato", "nuovo"])}${blocco("Rifatti in casa", ["rifatto"])}${!lista.some(m => ["finito", "comprato", "nuovo", "rifatto"].includes(m.tipo)) ? `<p class="muted small" style="margin:4px">Niente di finito o comprato: solo piccoli cambiamenti.</p>` : ""}</div>
+        ${sezioneHtml("storico:tutti", "Tutti i cambiamenti", tutti, sezioneAperta("storico:tutti", false, false), `<span class="sez-info"><span class="n">${lista.length}</span></span>`)}`
+      : `<div class="vuoto"><b>Nessun cambiamento in questa settimana</b>Il registro parte dalla versione 0.23.0.</div>`}`;
+    $("#stPrima", el).onclick = () => { settStorico--; renderStorico(el); };
+    $("#stDopo", el).onclick = () => { settStorico++; renderStorico(el); };
+    collegaSezioni(el, false);
+  }
+
+  /* Nella scheda di un prodotto o di una preparazione: quante volte è finito e ogni quanto */
+  function storicoElementoHtml(id, prep) {
+    const l = movimenti.filter(m => m.prodId === id && !!m.prep === !!prep).sort((x, y) => x.ts - y.ts);
+    if (!l.length) return `<p class="muted small storico-el">Storico: ancora nessun cambiamento registrato.</p>`;
+    const ora = Date.now(), giorno = 86400000;
+    const finiti = l.filter(m => m.tipo === "finito");
+    const nMese = finiti.filter(m => ora - m.ts <= 30 * giorno).length;
+    const recenti = finiti.filter(m => ora - m.ts <= 120 * giorno);
+    let ogni = "";
+    if (recenti.length >= 2) { const d = (recenti[recenti.length - 1].ts - recenti[0].ts) / (recenti.length - 1) / giorno; ogni = ` · circa ogni ${Math.max(1, Math.round(d))} ${Math.round(d) === 1 ? "giorno" : "giorni"}`; }
+    const ult = l[l.length - 1];
+    return `<p class="small storico-el"><b>Storico:</b> ${nMese ? `finito ${nMese} ${nMese === 1 ? "volta" : "volte"} negli ultimi 30 giorni${ogni}` : finiti.length ? `ultima volta finito ${esc(giornoBreve(finiti[finiti.length - 1].giorno))}${ogni}` : "mai finito finora"} · ultimo cambiamento ${esc(giornoBreve(ult.giorno))}: ${esc(TIPI_MOV[ult.tipo] || ult.tipo)} (${esc(siglaChi(ult.chi))})</p>`;
+  }
+
+  function formChiSono() {
+    let scelto = (configPersone || {})[utente.id] || "";
+    apriScheda(`<h3>Chi sei</h3>
+      <p class="muted small" style="margin:-6px 0 10px">Serve per lo Storico della dispensa: accanto a ogni cambiamento c'è chi l'ha fatto. Vale per questo account (${esc(utente.email || "")}).</p>
+      <div class="scelta" id="csScelta"><button type="button" data-v="Giada">Giada</button><button type="button" data-v="Francesco">Francesco</button></div>
+      <div class="azioni"><button class="btn" id="csAnnulla">Annulla</button><button class="btn primario" id="csOk">Salva</button></div>`, (s, chiudi) => {
+      scelta($("#csScelta", s), scelto, v => { scelto = v; });
+      $("#csAnnulla", s).onclick = chiudi;
+      $("#csOk", s).onclick = async () => {
+        if (!scelto) return toast("Scegli Giada o Francesco");
+        try { await store.collection("config").doc("persone").update({ [utente.id]: scelto }); configPersone = Object.assign({}, configPersone, { [utente.id]: scelto }); chiudi(); toast("Salvato"); } catch (e) { errore(e); }
+      };
+    });
   }
 
   /* ---------- SEZIONI RICHIUDIBILI (Dispensa e Alimenti) ----------
@@ -985,6 +1079,7 @@
     if (filtroLuogo === "casa") return renderPreparazioni(el);
     if (filtroLuogo === "alimenti") return renderAlimenti(el);
     if (filtroLuogo === "consumi") return renderConsumi(el);
+    if (filtroLuogo === "storico") return renderStorico(el);
     const q = testoCerca.trim().toLowerCase();
     const tutti = tuttiGliElementi();
     let lista = tutti.filter(p => (filtroLuogo === "tutti" || p.luogo === filtroLuogo) && (!q || (p.nome || "").toLowerCase().includes(q)));
@@ -1051,8 +1146,9 @@
 
   async function cambiaQta(id, delta) {
     const p = prodotti.find(x => x.id === id); if (!p) return;
-    const qta = Math.max(0, (Number(p.qta) || 0) + delta);
-    try { await store.collection("prodotti").doc(id).update({ qta, aggiornato: new Date().toISOString() }); } catch (e) { errore(e); }
+    const prima = Number(p.qta) || 0, qta = Math.max(0, prima + delta);
+    try { await store.collection("prodotti").doc(id).update({ qta, aggiornato: new Date().toISOString() }); } catch (e) { errore(e); return; }
+    const tipo = tipoCambio(prima, qta, false); if (tipo) registra({ tipo, prodId: id, nome: p.nome, da: prima, a: qta, unita: p.unita || "conf." });
   }
   async function abbassaLivello(id) {
     const p = prodotti.find(x => x.id === id); if (!p) return;
@@ -1061,6 +1157,7 @@
     try {
       await store.collection("prodotti").doc(id).update({ livello, aggiornato: new Date().toISOString() });
       toast(`${p.nome}: ${LIVELLI[livello]}`);
+      registra({ tipo: tipoCambio(att, livello, true), prodId: id, nome: p.nome, da: att, a: livello, livello: true });
     } catch (e) { errore(e); }
   }
 
@@ -1070,6 +1167,7 @@
     if (d.modo === "livello" && !haSoglia(d)) d.soglia = 1;
     apriScheda(`
       <h3>${nuovo ? "Nuovo prodotto" : "Modifica prodotto"}</h3>
+      ${nuovo ? "" : storicoElementoHtml(p.id, false)}
       <label class="campo"><span>Nome</span><input id="fNome" value="${esc(d.nome)}" placeholder="es. Ceci in scatola" autocomplete="off"></label>
       <div class="campo"><span>Valori nutrizionali</span><div id="fValori"></div></div>
       <label class="campo"><span>Categoria</span><select id="fCat"><option value="">Automatica${(() => { const al = d.alimentoId && alimenti.find(a => a.id === d.alimentoId); return al ? ` (dall'alimento: ${esc(GRUPPI_ALIM.includes(al.gruppo) ? al.gruppo : "Altro")})` : " (Altro, finché non colleghi un alimento)"; })()}</option>${GRUPPI_ALIM.map(g => `<option value="${g}"${d.categoria === g ? " selected" : ""}>${g}</option>`).join("")}</select></label>
@@ -1143,8 +1241,15 @@
           aggiornato: new Date().toISOString()
         };
         try {
-          if (nuovo) await store.collection("prodotti").add(Object.assign({ creato: dati.aggiornato }, dati));
-          else await store.collection("prodotti").doc(p.id).set(Object.assign({}, stripId(p), dati));
+          if (nuovo) {
+            const ref = await store.collection("prodotti").add(Object.assign({ creato: dati.aggiornato }, dati));
+            registra({ tipo: "nuovo", separato: true, prodId: ref.id, nome, a: modo === "livello" ? dati.livello : dati.qta, livello: modo === "livello", unita: dati.unita || "conf." });
+          } else {
+            await store.collection("prodotti").doc(p.id).set(Object.assign({}, stripId(p), dati));
+            const liv = modo === "livello", primaV = liv ? (p.modo === "livello" ? p.livello ?? 3 : null) : (p.modo === "livello" ? null : Number(p.qta) || 0), dopoV = liv ? dati.livello : dati.qta;
+            const tipo = primaV != null && tipoCambio(primaV, dopoV, liv);
+            if (tipo) registra({ tipo, separato: true, prodId: p.id, nome, da: primaV, a: dopoV, livello: liv, unita: dati.unita || "conf." });
+          }
           chiudi();
         } catch (e) { errore(e); }
       };
@@ -1155,7 +1260,7 @@
       if (nuovo) $("#fAnnulla", s).onclick = chiudi;
       else $("#fElimina", s).onclick = async () => {
         if (!confirm(`Eliminare "${p.nome}"?`)) return;
-        try { await store.collection("prodotti").doc(p.id).delete(); chiudi(); } catch (e) { errore(e); }
+        try { await store.collection("prodotti").doc(p.id).delete(); chiudi(); registra({ tipo: "eliminato", separato: true, prodId: p.id, nome: p.nome }); } catch (e) { errore(e); }
       };
     });
   }
@@ -1485,8 +1590,9 @@
 
   async function cambiaPrep(id, verso) {
     const x = prep.find(p => p.id === id); if (!x) return;
-    const qta = Math.max(0, (Number(x.qta) || 0) + verso * passoPrep(x));
-    try { await store.collection("preparazioni").doc(id).update({ qta }); } catch (e) { errore(e); }
+    const prima = Number(x.qta) || 0, qta = Math.max(0, prima + verso * passoPrep(x));
+    try { await store.collection("preparazioni").doc(id).update({ qta }); } catch (e) { errore(e); return; }
+    const tipo = tipoCambio(prima, qta, false); if (tipo) registra({ tipo, prodId: id, prep: true, nome: x.nome, da: prima, a: qta, unita: x.unita || "" });
   }
 
   /* "Rifatto": torna alla quantità che fai di solito (se l'hai indicata) e segna la data */
@@ -1505,7 +1611,8 @@
     const scala = ric && daRicetta && r.qta ? r.qta / daRicetta : 1;
     const ingr = ric ? righeRicetta(ric).filter(l => l.g).map(l => ({ alimId: l.x.alimId, nome: l.nome, q: Math.round(l.g * scala * 10) / 10, pz: l.pz || undefined, occhio: l.occhio || undefined })) : [];
     try { await store.collection("infornate").add(JSON.parse(JSON.stringify({ prepId: id, nome: x.nome, ricId: ricId || null, data: oggiISO(), qta: r.qta, unita: x.unita || "", ingr }))); } catch (e) { errore(e); }
-    try { await store.collection("preparazioni").doc(id).update(patch); toast(`${x.nome}: ora ${fmtQta(Object.assign({}, x, patch))}`); } catch (e) { errore(e); }
+    try { await store.collection("preparazioni").doc(id).update(patch); toast(`${x.nome}: ora ${fmtQta(Object.assign({}, x, patch))}`); } catch (e) { errore(e); return; }
+    registra({ tipo: "rifatto", separato: true, prodId: id, prep: true, nome: x.nome, da: Number(x.qta) || 0, a: patch.qta, unita: x.unita || "" });
   }
 
   /* Chiede con quale ricetta (preparazione) è stato rifatto: restituisce l'id, null (nessuna) o undefined (annullato) */
@@ -1534,6 +1641,7 @@
     const d = Object.assign({ nome: "", luogo: "freezer", unita: "porzioni", qta: 0, resa: null, soglia: null, fatto: null, note: "" }, modello || {}, x || {});
     apriScheda(`
       <h3>${nuovo ? "Nuova preparazione" : esc(d.nome)}</h3>
+      ${nuovo ? "" : storicoElementoHtml(x.id, true)}
       <label class="campo"><span>Nome</span><input id="pNome" value="${esc(d.nome)}" placeholder="es. Seitan" autocomplete="off"></label>
       <div class="campo"><span>Dove la tieni</span><div class="scelta" id="pLuogo">${LUOGHI.map(l => `<button type="button" data-v="${l.id}">${esc(l.nome)}</button>`).join("")}</div></div>
       <div class="due">
@@ -1582,7 +1690,7 @@
         };
         $("#pElimina", s).onclick = async () => {
           if (!confirm(`Eliminare "${x.nome}"?`)) return;
-          try { await store.collection("preparazioni").doc(x.id).delete(); chiudi(); } catch (e) { errore(e); }
+          try { await store.collection("preparazioni").doc(x.id).delete(); chiudi(); registra({ tipo: "eliminato", separato: true, prodId: x.id, prep: true, nome: x.nome }); } catch (e) { errore(e); }
         };
       }
     });
@@ -2728,7 +2836,8 @@ Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occ
     }
     patch.inLista = false;
     patch.aggiornato = new Date().toISOString();
-    try { await store.collection("prodotti").doc(id).update(patch); toast(`${p.nome} aggiornato`); } catch (e) { errore(e); }
+    try { await store.collection("prodotti").doc(id).update(patch); toast(`${p.nome} aggiornato`); } catch (e) { errore(e); return; }
+    registra(p.modo === "livello" ? { tipo: "comprato", separato: true, prodId: id, nome: p.nome, da: p.livello ?? 3, a: 3, livello: true } : { tipo: "comprato", separato: true, prodId: id, nome: p.nome, da: Number(p.qta) || 0, a: patch.qta, unita: p.unita || "conf." });
   }
 
   /* ---------- IMPOSTAZIONI ---------- */
@@ -2743,6 +2852,7 @@ Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occ
       <div class="codice">${esc(info.codice || "—")}</div>
       <p class="muted small" style="margin:0 0 4px">Account: ${esc(utente.email)}</p>
       <div class="azioni" style="flex-direction:column">
+        <button class="btn" id="iChi">Chi sei: ${esc((configPersone || {})[utente.id] || "scegli (per lo Storico)")}</button>
         <button class="btn" id="iPorz">Porzioni di Francesco</button>
         <button class="btn" id="iObiettivi">Obiettivi giornalieri</button>
         <button class="btn" id="iStime">Stime veloci (pizza, fuori, asporto)</button>
@@ -2753,6 +2863,7 @@ Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occ
       <p class="versione">App pasti · versione ${VERSIONE_APP}</p>`, (s) => {
       $("#iEsporta", s).onclick = esporta;
       $("#iPorz", s).onclick = () => { formFattori(); };
+      $("#iChi", s).onclick = () => { formChiSono(); };
       $("#iStime", s).onclick = () => { formStimeBase(); };
       $("#iObiettivi", s).onclick = () => { formObiettivi(); };
       const bN = $("#iNotifiche", s);
@@ -2791,7 +2902,7 @@ Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occ
   async function esporta() {
     try {
       const out = { app: "app-pasti", versione: VERSIONE_APP, esportato: new Date().toISOString(), dati: {} };
-      for (const c of ["pasti", "prodotti", "alimenti", "spesa_extra", "preparazioni", "infornate", "offerte", "promemoria", "ricette", "config"]) {
+      for (const c of ["pasti", "prodotti", "alimenti", "spesa_extra", "preparazioni", "infornate", "offerte", "movimenti", "promemoria", "ricette", "config"]) {
         const r = await store.collection(c).get();
         out.dati[c] = r.docs.map(d => Object.assign({ id: d.id }, d.data()));
       }
@@ -2900,12 +3011,13 @@ Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occ
     store = window.APStore.creaStore(sb, casa);
     $("#tabs").hidden = false; $("#btnImpostazioni").hidden = false;
     store.collection("prodotti").onSnapshot(r => { prodotti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
-    store.collection("config").onSnapshot(r => { config = {}; routine = {}; configStime = null; configObiettivi = null; r.docs.forEach(d => { if (d.id === "porzioni") config = d.data(); if (d.id === "stime") configStime = d.data(); if (d.id === "obiettivi") configObiettivi = d.data(); if (d.id === "routine") routine = d.data(); if (d.id === "ricette") configRicette = d.data(); }); aggiornaVista(); }, errore);
+    store.collection("config").onSnapshot(r => { config = {}; routine = {}; configStime = null; configObiettivi = null; configPersone = null; r.docs.forEach(d => { if (d.id === "persone") configPersone = d.data(); if (d.id === "porzioni") config = d.data(); if (d.id === "stime") configStime = d.data(); if (d.id === "obiettivi") configObiettivi = d.data(); if (d.id === "routine") routine = d.data(); if (d.id === "ricette") configRicette = d.data(); }); aggiornaVista(); }, errore);
     store.collection("ricette").onSnapshot(r => { ricette = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("varianti").onSnapshot(r => { varianti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("promemoria").onSnapshot(r => { prom = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("pasti").onSnapshot(r => { pasti = {}; r.docs.forEach(d => pasti[d.id] = d.data()); aggiornaVista(); }, errore);
     store.collection("alimenti").onSnapshot(r => { alimenti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
+    store.collection("movimenti").onSnapshot(r => { movimenti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("offerte").onSnapshot(r => { offerte = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("infornate").onSnapshot(r => { infornate = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("preparazioni").onSnapshot(r => { prep = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
