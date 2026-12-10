@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.24.0";
+  const VERSIONE_APP = "0.24.1";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -23,7 +23,7 @@
   let catAperta = null, cercaRicette = "", filtroEtichetta = "", configRicette = null, configStime = null, configObiettivi = null;
   let config = {}, routine = {};
   let vistaPasti = "principali";
-  let lunediVisto = null;
+  let inizioVisto = null;
   let vista = "settimana", filtroLuogo = "tutti", testoCerca = "";
 
   /* ---------- piccoli aiuti ---------- */
@@ -127,9 +127,10 @@
   }
 
   /* ---------- SETTIMANA (home) ---------- */
-  const GIORNI = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"];
+  /* La settimana va da domenica a sabato: il sabato si fa la spesa per quella dopo */
+  const GIORNI = ["Dom", "Lun", "Mar", "Mer", "Gio", "Ven", "Sab"];
   const isoData = d => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  function lunediDi(d) { const x = new Date(d); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+  function inizioSettimana(d) { const x = new Date(d); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() - x.getDay()); return x; }
   const piuGiorni = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 
   /* Cosa mostrare se la cella è vuota: il pranzo è l'avanzo della cena prima, il sabato sera c'è la pizza */
@@ -229,11 +230,11 @@
   }
 
   function renderSettimana() {
-    if (!lunediVisto) lunediVisto = lunediDi(new Date());
+    if (!inizioVisto) inizioVisto = inizioSettimana(new Date());
     const oggi = isoData(new Date());
-    const fine = piuGiorni(lunediVisto, 6);
+    const fine = piuGiorni(inizioVisto, 6);
     const fmt = d => d.toLocaleDateString("it-IT", { day: "numeric", month: "short" });
-    const giorni = [...Array(7)].map((_, i) => piuGiorni(lunediVisto, i));
+    const giorni = [...Array(7)].map((_, i) => piuGiorni(inizioVisto, i));
     const cella = (iso, pasto) => {
       const c = pasti[iso] || {};
       const piatti = piattiDi(iso, pasto);
@@ -261,7 +262,7 @@
     view.innerHTML = `
       <div class="sett-nav">
         <button id="sPrima" aria-label="Settimana prima">‹</button>
-        <b>${fmt(lunediVisto)} – ${fmt(fine)}</b>
+        <b>${fmt(inizioVisto)} – ${fmt(fine)}</b>
         <button id="sDopo" aria-label="Settimana dopo">›</button>
       </div>
       <div class="interruttore" id="sVista"><button data-v="principali">Pranzo · Cena</button><button data-v="fissi">Colazione · Snack</button></div>
@@ -272,15 +273,15 @@
           <div class="giorno${iso === oggi ? " oggi" : ""}" data-gg="${iso}" role="button" aria-label="Giornata di ${GIORNI[i]} ${d.getDate()}">${GIORNI[i]}<small>${d.getDate()}</small>${palliniHtml(iso, ob)}</div>${principali ? cella(iso, "pranzo") + cella(iso, "cena") : cellaFissa(iso, "colazione") + cellaFissa(iso, "snack")}`; }).join("")}
       </div>
       <p class="muted small" style="margin:8px 6px 0">${principali ? "" : "↻ = si ripete ogni settimana. Tocca una cella per cambiarla solo quel giorno o modificare quella che si ripete. "}Pallini G e F: verde in linea, giallo un po' fuori, rosso fuori, grigio incompleta. Tocca il giorno per i dettagli.</p>
-      ${lunediVisto.getTime() !== lunediDi(new Date()).getTime() ? `<div class="azioni"><button class="btn" id="sOggi">Torna a questa settimana</button></div>` : ""}
+      ${inizioVisto.getTime() !== inizioSettimana(new Date()).getTime() ? `<div class="azioni"><button class="btn" id="sOggi">Torna a questa settimana</button></div>` : ""}
       <div class="riepilogo">
         <button id="rSpesa"><b>${nComprare}</b>da comprare</button>
         <button id="rPrep"><b>${nRifare}</b>da rifare in casa</button>
       </div>`;
     $("#sClaude").onclick = preparaConClaude;
-    $("#sPrima").onclick = () => { lunediVisto = piuGiorni(lunediVisto, -7); renderSettimana(); };
-    $("#sDopo").onclick = () => { lunediVisto = piuGiorni(lunediVisto, 7); renderSettimana(); };
-    const so = $("#sOggi"); if (so) so.onclick = () => { lunediVisto = null; renderSettimana(); };
+    $("#sPrima").onclick = () => { inizioVisto = piuGiorni(inizioVisto, -7); renderSettimana(); };
+    $("#sDopo").onclick = () => { inizioVisto = piuGiorni(inizioVisto, 7); renderSettimana(); };
+    const so = $("#sOggi"); if (so) so.onclick = () => { inizioVisto = null; renderSettimana(); };
     $("#rSpesa").onclick = () => vai("spesa");
     $("#rPrep").onclick = () => { filtroLuogo = "casa"; vai("dispensa"); };
     view.querySelectorAll(".cella:not(.fissa)").forEach(c => c.onclick = () => formPasto(c.dataset.giorno, c.dataset.pasto));
@@ -1726,7 +1727,7 @@
     infornate.filter(f => f.data >= daIso && f.data <= aIso).forEach(f => (f.ingr || []).forEach(x => aggiungiConsumo(mappa, x.alimId, Number(x.q) || 0, !!x.pz, !!x.occhio, false)));
     return mappa;
   }
-  const settimanaDa = off => { const l = piuGiorni(lunediDi(new Date()), off * 7); return [isoData(l), isoData(piuGiorni(l, 6))]; };
+  const settimanaDa = off => { const l = piuGiorni(inizioSettimana(new Date()), off * 7); return [isoData(l), isoData(piuGiorni(l, 6))]; };
   function nomeAlimId(id) { const al = trovaAlimento(id); if (al) return al.nome; const f = infornate.flatMap(x => x.ingr || []).find(x => x.alimId === id); return f && f.nome ? f.nome : "alimento eliminato"; }
   function gruppoAlimId(id) { const al = trovaAlimento(id); if (!al) return "Altro"; if (al.prep) return "Fatti in casa"; return GRUPPI_ALIM.includes(al.gruppo) ? al.gruppo : "Altro"; }
   const prodottoDi = id => prodotti.find(p => p.alimentoId === id && Number(p.pesoConf) > 0);
@@ -2504,7 +2505,7 @@ Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occ
     });
   }
   const testoPuro = s => String(s ?? "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
-  const GIORNI_PIANO = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"];
+  const GIORNI_PIANO = ["dom", "lun", "mar", "mer", "gio", "ven", "sab"];
   function descriviPasto(iso, pasto) {
     const l = piattiDi(iso, pasto);
     if (!l.length) return ipotesi(iso, pasto) === "Pizza" ? "vuoto (di solito pizza)" : "vuoto";
@@ -2515,8 +2516,8 @@ Regole: grammi sempre per UNA porzione di Giada (tranne le preparazioni); "a occ
       return x.nome + " (scritto a mano)";
     }).join(" + ") + " — GIÀ SEGNATO";
   }
-  function testoSettimanaPerClaude(lunedi) {
-    const giorni = [...Array(7)].map((_, i) => piuGiorni(lunedi, i)), dataBreve = d => d.toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit" });
+  function testoSettimanaPerClaude(inizio) {
+    const giorni = [...Array(7)].map((_, i) => piuGiorni(inizio, i)), dataBreve = d => d.toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit" });
     const ob = obiettivi(), cfg = cfgRic();
     const nomeCat = r => { const c = cfg.categorie.find(x => x.id === r.catId); if (!c) return ""; const s = (c.sub || []).find(x => x.id === r.subId); return c.nome + (s ? " > " + s.nome : ""); };
     const nomiEt = r => (r.etichette || []).map(id => (cfg.etichette.find(e => e.id === id) || {}).nome).filter(Boolean);
@@ -2594,6 +2595,7 @@ ${off.length ? off.join("\n") : "- nessuna importata (vedi domanda 5)"}
 
 FORMATO DELLA RISPOSTA (dopo le mie risposte)
 #PIANO
+dom cena: Lasagne | G1 F1 | avanzi G1 F1
 lun cena: Curry di ceci | G1 F1 | avanzi G1 F1
 mar pranzo: dal freezer: Gulash | G1 F1
 mar cena: Pollo al forno + Insalata mista | G1 F1 | avanzi G1 F1
@@ -2602,16 +2604,15 @@ mer cena: Minestrone | G1 F1
 ven cena: Orata al forno + Patate | G1 F1
 sab pranzo: libero: panini per la passeggiata
 sab cena: pizza
-dom pranzo: libero
 #FINE
 STIMA SPESA: ~65 €
 
-Una riga per pasto: giorno (lun…dom) + pranzo/cena, poi i piatti uniti da " + " con i nomi esatti delle ricette, le porzioni (G = Giada, F = Francesco) e gli avanzi per il giorno dopo. Il pranzo con gli avanzi della cena di ieri non va scritto: lo aggiunge l'app. Parole speciali: "dal freezer: …", "veloce: …", "libero: …", "pizza", "fuori: …", "asporto: …". Non riscrivere i pasti già segnati.
+Una riga per pasto: giorno (dom…sab) + pranzo/cena, poi i piatti uniti da " + " con i nomi esatti delle ricette, le porzioni (G = Giada, F = Francesco) e gli avanzi per il giorno dopo. Il pranzo con gli avanzi della cena di ieri non va scritto: lo aggiunge l'app. Parole speciali: "dal freezer: …", "veloce: …", "libero: …", "pizza", "fuori: …", "asporto: …". Non riscrivere i pasti già segnati.
 
 RICETTE NUOVE (al massimo 2, dopo il piano): categorie, etichette, alimenti del catalogo e formato
 ${testoPerClaude().split("\n").slice(2).join("\n")}`;
   }
-  const preparaConClaude = () => copiaTestoClaude(testoSettimanaPerClaude(lunediVisto || lunediDi(new Date())), "Copiato: incollalo in una chat con Claude e rispondi alle sue domande");
+  const preparaConClaude = () => copiaTestoClaude(testoSettimanaPerClaude(inizioVisto || inizioSettimana(new Date())), "Copiato: incollalo in una chat con Claude e rispondi alle sue domande");
 
   async function copiaPerClaude() {
     const t = testoPerClaude();
