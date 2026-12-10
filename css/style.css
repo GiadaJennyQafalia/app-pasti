@@ -402,3 +402,17 @@ details.a-mano summary { font-size: .82rem; color: var(--muted); cursor: pointer
 .tag.coupon { background: #4F5D3F; color: var(--crema); }
 .altre-off { margin-top: 10px; }
 .altre-off summary { cursor: pointer; font-weight: 600; font-size: .9rem; margin: 0 4px 8px; color: var(--oliva); }
+
+/* v0.22.0 · sezioni richiudibili in Dispensa */
+.apri-chiudi { text-align: right; font-size: .85rem; margin: 2px 6px 6px; color: var(--muted); }
+details.sezione { margin-top: 10px; }
+details.sezione > summary { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; padding: 12px 14px; background: var(--card); border-radius: 18px; box-shadow: 0 1px 0 rgba(46,42,36,.04); }
+details.sezione > summary::-webkit-details-marker { display: none; }
+details.sezione > summary .sez-titolo { font-family: "Anton", sans-serif; text-transform: uppercase; font-size: 1.05rem; letter-spacing: .02em; display: flex; align-items: center; gap: 8px; }
+details.sezione > summary .sez-titolo::before { content: "›"; display: inline-block; font-family: system-ui, sans-serif; font-size: 1.3rem; line-height: 1; color: var(--oliva); transition: transform .15s; }
+details.sezione[open] > summary .sez-titolo::before { transform: rotate(90deg); }
+details.sezione[open] > summary { border-radius: 18px 18px 6px 6px; }
+.sez-info { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; align-items: center; }
+.sez-info .n { background: #F1EBDF; border-radius: 999px; padding: 2px 8px; font-size: .78rem; font-weight: 700; }
+details.sezione > .lista, details.sezione > p + .lista { margin-top: 6px; }
+.sotto-gruppo { margin: 10px 8px 4px; font-size: .74rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--oliva); }

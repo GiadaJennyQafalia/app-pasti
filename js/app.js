@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.21.0";
+  const VERSIONE_APP = "0.22.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -943,6 +943,31 @@
     renderElenco();
   }
 
+  /* ---------- SEZIONI RICHIUDIBILI (Dispensa e Alimenti) ----------
+     Lo stato aperto/chiuso si ricorda su questo telefono. Senza scelta salvata: aperta solo se ha avvisi.
+     Con la ricerca attiva si aprono le sezioni con risultati (senza salvare). */
+  function statoSezioni() { try { return JSON.parse(localStorage.getItem("ap-sezioni") || "{}"); } catch (e) { return {}; } }
+  function salvaSezione(chiave, aperta) { const s = statoSezioni(); s[chiave] = aperta; try { localStorage.setItem("ap-sezioni", JSON.stringify(s)); } catch (e) { /* niente memoria: pazienza */ } }
+  function sezioneAperta(chiave, predefinita, cercando) { if (cercando) return true; const s = statoSezioni(); return chiave in s ? !!s[chiave] : !!predefinita; }
+  function sezioneHtml(chiave, titolo, contenuto, aperta, extra = "") {
+    return `<details class="sezione" data-sez="${esc(chiave)}"${aperta ? " open" : ""}><summary><span class="sez-titolo">${titolo}</span>${extra}</summary>${contenuto}</details>`;
+  }
+  function collegaSezioni(root, cercando) {
+    root.querySelectorAll("details.sezione > summary").forEach(s => s.addEventListener("click", () => {
+      if (cercando) return;
+      const d = s.parentElement; setTimeout(() => salvaSezione(d.dataset.sez, d.open), 0);
+    }));
+  }
+  function apriChiudiTutto(root, aperta) { root.querySelectorAll("details.sezione").forEach(d => { d.open = aperta; salvaSezione(d.dataset.sez, aperta); }); }
+  const categoriaProdotto = p => {
+    if (p._prep) return "Fatti in casa";
+    if (p.categoria && GRUPPI_ALIM.includes(p.categoria)) return p.categoria;
+    const al = p.alimentoId && alimenti.find(a => a.id === p.alimentoId);
+    return al && GRUPPI_ALIM.includes(al.gruppo) ? al.gruppo : "Altro";
+  };
+  const daComprare = p => p._prep ? prepBassa(p) : sottoScorta(p) || !!p.inLista;
+  const inScadenza = p => { const g = giorniAllaScadenza(p); return g !== null && g <= 3; };
+
   /* In dispensa si vedono sia i prodotti comprati sia le preparazioni fatte in casa */
   function tuttiGliElementi() { return prodotti.concat(prep.map(x => Object.assign({ _prep: true }, x))); }
   function ordina(a, b) {
@@ -969,10 +994,22 @@
     }
     if (!lista.length) { el.innerHTML = `<div class="vuoto">Nessun prodotto qui.</div>`; return; }
     lista.sort(ordina);
-    const gruppi = filtroLuogo === "tutti" ? LUOGHI.map(l => [l, lista.filter(p => p.luogo === l.id)]).filter(([, ps]) => ps.length) : [[{ nome: nomeLuogo(filtroLuogo) }, lista]];
-    el.innerHTML = gruppi.map(([l, ps]) => `
-      <h2 class="gruppo">${esc(l.nome)}</h2>
-      <div class="lista">${ps.map(p => p._prep ? rigaPrep(p) : rigaProdotto(p)).join("")}</div>`).join("");
+    const cercando = !!q;
+    /* dentro un luogo: titoletti per categoria (Fatti in casa prima, poi i gruppi degli alimenti) */
+    const perCategoria = ps => ["Fatti in casa"].concat(GRUPPI_ALIM).map(c => [c, ps.filter(p => categoriaProdotto(p) === c)]).filter(([, l]) => l.length)
+      .map(([c, l]) => `<p class="sotto-gruppo">${esc(c)}</p><div class="lista">${l.map(p => p._prep ? rigaPrep(p) : rigaProdotto(p)).join("")}</div>`).join("");
+    if (filtroLuogo === "tutti") {
+      const gruppi = LUOGHI.map(l => [l, lista.filter(p => p.luogo === l.id)]).filter(([, ps]) => ps.length);
+      el.innerHTML = `<div class="apri-chiudi"><button type="button" class="link" id="sezApri">Apri tutto</button> · <button type="button" class="link" id="sezChiudi">Chiudi tutto</button></div>` +
+        gruppi.map(([l, ps]) => {
+          const nc = ps.filter(daComprare).length, ns = ps.filter(inScadenza).length;
+          const extra = `<span class="sez-info"><span class="n">${ps.length}</span>${nc ? `<span class="tag warn">${nc} da comprare</span>` : ""}${ns ? `<span class="tag warn">${ns} in scadenza</span>` : ""}</span>`;
+          return sezioneHtml("luogo:" + l.id, esc(l.nome), perCategoria(ps), sezioneAperta("luogo:" + l.id, nc || ns, cercando), extra);
+        }).join("");
+      collegaSezioni(el, cercando);
+      $("#sezApri", el).onclick = () => apriChiudiTutto(el, true);
+      $("#sezChiudi", el).onclick = () => apriChiudiTutto(el, false);
+    } else el.innerHTML = `<h2 class="gruppo">${esc(nomeLuogo(filtroLuogo))}</h2>` + perCategoria(lista);
     el.querySelectorAll("[data-apri-prep]").forEach(b => b.onclick = () => formPrep(prep.find(x => x.id === b.dataset.apriPrep)));
     el.querySelectorAll("[data-ppiu]").forEach(b => b.onclick = () => cambiaPrep(b.dataset.ppiu, +1));
     el.querySelectorAll("[data-pmeno]").forEach(b => b.onclick = () => cambiaPrep(b.dataset.pmeno, -1));
@@ -1035,6 +1072,7 @@
       <h3>${nuovo ? "Nuovo prodotto" : "Modifica prodotto"}</h3>
       <label class="campo"><span>Nome</span><input id="fNome" value="${esc(d.nome)}" placeholder="es. Ceci in scatola" autocomplete="off"></label>
       <div class="campo"><span>Valori nutrizionali</span><div id="fValori"></div></div>
+      <label class="campo"><span>Categoria</span><select id="fCat"><option value="">Automatica${(() => { const al = d.alimentoId && alimenti.find(a => a.id === d.alimentoId); return al ? ` (dall'alimento: ${esc(GRUPPI_ALIM.includes(al.gruppo) ? al.gruppo : "Altro")})` : " (Altro, finché non colleghi un alimento)"; })()}</option>${GRUPPI_ALIM.map(g => `<option value="${g}"${d.categoria === g ? " selected" : ""}>${g}</option>`).join("")}</select></label>
       <label class="campo"><span>Peso di una confezione in g (facoltativo, per i consumi)</span><input id="fPesoConf" type="number" inputmode="decimal" min="0" value="${esc(d.pesoConf ?? "")}" placeholder="es. 500"></label>
       <div class="campo"><span>Dove sta</span><div class="scelta" id="fLuogo">${LUOGHI.map(l => `<button type="button" data-v="${l.id}">${esc(l.nome)}</button>`).join("")}</div></div>
       <div class="campo"><span>Come lo conto</span><div class="scelta" id="fModo"><button type="button" data-v="pezzi">A confezioni</button><button type="button" data-v="livello">A livello</button></div></div>
@@ -1100,6 +1138,7 @@
           base: $("#fBase", s).checked,
           note: $("#fNote", s).value.trim(),
           alimentoId: alimentoId || null,
+          categoria: $("#fCat", s).value || null,
           pesoConf: Number(String($("#fPesoConf", s).value).replace(",", ".")) > 0 ? Number(String($("#fPesoConf", s).value).replace(",", ".")) : null,
           aggiornato: new Date().toISOString()
         };
@@ -1156,11 +1195,16 @@
     if (!lista.length && !preparazioniRic().some(r => (r.nome || "").toLowerCase().includes(q))) { el.innerHTML = `<div class="vuoto">Nessun alimento trovato.<br><br><button class="btn" id="nuovoDaCerca">Aggiungi “${esc(testoCerca.trim())}”</button></div>`; $("#nuovoDaCerca", el).onclick = () => formAlimento(null, testoCerca.trim()); return; }
     const gruppoDi = a => GRUPPI_ALIM.includes(a.gruppo) ? a.gruppo : "Altro";
     const fatti = preparazioniRic().map(r => alimentoDaRicetta(r)).filter(a => !q || a.nome.toLowerCase().includes(q)).sort((a, b) => a.nome.localeCompare(b.nome, "it"));
-    el.innerHTML = `<p class="muted small" style="margin:0 6px 4px">Valori per 100 g (crudo, se non è scritto “cotto”) · carboidrati senza fibre</p>` +
-      (fatti.length ? `<h2 class="gruppo">Fatti in casa</h2><p class="muted small" style="margin:-4px 6px 6px">Valori calcolati dalle ricette di tipo “Preparazione”: per cambiarli modifica la ricetta.</p><div class="lista">${fatti.map(rigaAlimento).join("")}</div>` : "") +
-      GRUPPI_ALIM.map(gr => [gr, lista.filter(a => gruppoDi(a) === gr)]).filter(([, as]) => as.length).map(([gr, as]) => `
-      <h2 class="gruppo">${esc(gr)}</h2>
-      <div class="lista">${as.map(rigaAlimento).join("")}</div>`).join("");
+    const cercando = !!q;
+    const info = n => `<span class="sez-info"><span class="n">${n}</span></span>`;
+    el.innerHTML = `<p class="muted small" style="margin:0 6px 4px">Valori per 100 g (crudo, se non è scritto “cotto”) · carboidrati senza fibre</p>
+      <div class="apri-chiudi"><button type="button" class="link" id="sezApri">Apri tutto</button> · <button type="button" class="link" id="sezChiudi">Chiudi tutto</button></div>` +
+      (fatti.length ? sezioneHtml("alim:Fatti in casa", "Fatti in casa", `<p class="muted small" style="margin:0 6px 6px">Valori calcolati dalle ricette di tipo “Preparazione”: per cambiarli modifica la ricetta.</p><div class="lista">${fatti.map(rigaAlimento).join("")}</div>`, sezioneAperta("alim:Fatti in casa", false, cercando), info(fatti.length)) : "") +
+      GRUPPI_ALIM.map(gr => [gr, lista.filter(a => gruppoDi(a) === gr)]).filter(([, as]) => as.length).map(([gr, as]) =>
+        sezioneHtml("alim:" + gr, esc(gr), `<div class="lista">${as.map(rigaAlimento).join("")}</div>`, sezioneAperta("alim:" + gr, false, cercando), info(as.length))).join("");
+    collegaSezioni(el, cercando);
+    $("#sezApri", el).onclick = () => apriChiudiTutto(el, true);
+    $("#sezChiudi", el).onclick = () => apriChiudiTutto(el, false);
     el.querySelectorAll("[data-alim]").forEach(b => b.onclick = () => {
       const id = b.dataset.alim;
       if (id.startsWith("ric:")) vediRicetta(ricette.find(r => r.id === id.slice(4)));
