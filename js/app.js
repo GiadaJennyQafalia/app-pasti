@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.24.1";
+  const VERSIONE_APP = "0.24.2";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -803,7 +803,7 @@
   function calcolaIngredienti(r, totG, totF) {
     return righeRicetta(r).map(x => x.occhio
       ? { nome: x.nome, testo: x.nome, occhio: true, g: x.g }
-      : { nome: x.nome, testo: x.nome, g: x.g, gF: x.gF, tot: arrot(totG * x.g + totF * x.gF) });
+      : { nome: x.nome, testo: x.nome, g: x.g, gF: x.gF, pz: x.pz, al: x.al, tot: x.pz ? Math.round((totG * x.g + totF * x.gF) * 2) / 2 : arrot(totG * x.g + totF * x.gF) });
   }
   /* Cerca in dispensa un prodotto con parole in comune */
   function trovaInDispensa(testo) {
@@ -878,14 +878,14 @@
         $("#rQuota", s).innerHTML = qG || qF ? `<span class="muted">Sulla giornata</span><br>${[qG, qF].filter(Boolean).join("<br>")}` : "";
         $("#rIngr", s).innerHTML = ingr.length ? `<div class="lista" style="box-shadow:none;background:#F6F1E8">${ingr.map((x, i) => {
           const disp = trovaInDispensa(x.testo);
-          return `<div class="riga"><div class="info"><div class="nome" style="white-space:normal">${esc(x.testo || x.nome)}${x.occhio ? ` <span class="muted small">a occhio${x.g ? ` (~${x.g} g a porzione)` : ""}</span>` : ` <span class="tag">${x.tot} g</span>`}</div>
-            ${x.occhio ? "" : `<div class="sotto"><span>a porzione: Giada ${x.g} g · Francesco ${x.gF} g</span></div>`}
+          return `<div class="riga"><div class="info"><div class="nome" style="white-space:normal">${esc(x.testo || x.nome)}${x.occhio ? ` <span class="muted small">a occhio${x.g ? ` (~${x.g} g a porzione)` : ""}</span>` : ` <span class="tag">${String(x.tot).replace(".", ",")} ${x.pz ? "pz" : "g"}${circaPz(x.al, x.tot, x.pz)}</span>`}</div>
+            ${x.occhio ? "" : `<div class="sotto"><span>a porzione: Giada ${String(x.g).replace(".", ",")} ${x.pz ? "pz" : "g"} · Francesco ${String(x.gF).replace(".", ",")} ${x.pz ? "pz" : "g"}</span></div>`}
             <div class="sotto">${disp ? `<span class="tag casa">✓ in dispensa: ${esc(disp.nome)} (${qtaDisp(disp)})</span>` : ""}</div></div>
             <button type="button" class="btn piccolo" data-spesa="${i}">+ spesa</button></div>`;
         }).join("")}</div>` : `<p class="muted">Questa ricetta non ha ingredienti segnati.</p>`;
         s.querySelectorAll("[data-spesa]").forEach(b => b.onclick = async () => {
           const x = ingr[Number(b.dataset.spesa)];
-          try { await store.collection("spesa_extra").add({ nome: `${x.testo || x.nome}${x.occhio ? "" : ` (${x.tot} g)`}`, fatto: false, creato: new Date().toISOString() }); b.textContent = "✓"; b.disabled = true; toast("Aggiunto alla spesa"); } catch (e) { errore(e); }
+          try { await store.collection("spesa_extra").add({ nome: `${x.testo || x.nome}${x.occhio ? "" : ` (${String(x.tot).replace(".", ",")} ${x.pz ? "pz" : "g"})`}`, fatto: false, creato: new Date().toISOString() }); b.textContent = "✓"; b.disabled = true; toast("Aggiunto alla spesa"); } catch (e) { errore(e); }
         });
       };
       aggiorna();
@@ -946,6 +946,17 @@
     });
     const ce = $("#cerca"); if (ce) ce.oninput = e => { testoCerca = e.target.value; renderElenco(); };
     renderElenco();
+  }
+
+  /* Una volta sola (v0.24.2): le uova del catalogo diventano usabili a pezzi, 1 uovo ≈ 50 g */
+  let caricatiAlimenti = false, caricataConfig = false, configMigrazioni = null, migrazioneUova = false;
+  async function migraUova() {
+    if (!caricatiAlimenti || !caricataConfig || migrazioneUova || (configMigrazioni || {}).uovaPezzo) return;
+    migrazioneUova = true;
+    try {
+      for (const a of alimenti.filter(x => /^uov[ao]\b/i.test(x.nome || "") && !(Number(x.pesoPezzo) > 0))) await store.collection("alimenti").doc(a.id).update({ pesoPezzo: 50 });
+      await store.collection("config").doc("migrazioni").update({ uovaPezzo: true });
+    } catch (e) { console.warn("migrazione uova", e); migrazioneUova = false; }
   }
 
   /* ---------- REGISTRO DEI CAMBIAMENTI (Storico) ----------
@@ -1284,7 +1295,7 @@
       const ora = new Date().toISOString();
       for (let i = 0; i < nuovi.length; i += 12) {
         await Promise.all(nuovi.slice(i, i + 12).map(r => store.collection("alimenti").add({
-          nome: r[0], kcal: r[1], p: r[2], c: r[3], g: r[4], gruppo: r[5], stato: r[6], occhio: r[7], note: r[8] || "", origine: "base", creato: ora })));
+          nome: r[0], kcal: r[1], p: r[2], c: r[3], g: r[4], gruppo: r[5], stato: r[6], occhio: r[7], note: r[8] || "", origine: "base", creato: ora, pesoPezzo: /^uov[ao]\b/i.test(r[0]) ? 50 : null })));
       }
       toast(`Caricati ${nuovi.length} ingredienti`);
     } catch (e) { errore(e); if (btn) { btn.disabled = false; btn.textContent = "Riprova"; } }
@@ -1373,6 +1384,7 @@
       </div>
       <p class="muted small" id="aStima" style="margin:-4px 2px 10px"></p>
       <label class="campo"><span>Se lo usi “a occhio”, quanti grammi contare (facoltativo)</span><input id="aOcchio" inputmode="numeric" value="${esc(v(d.occhio))}" placeholder="es. 150 per una porzione di verdura"></label>
+      <label class="campo"><span>Peso di un pezzo in g (facoltativo: così lo puoi usare a pezzi)</span><input id="aPezzo" inputmode="decimal" value="${esc(v(d.pesoPezzo))}" placeholder="es. 50 per 1 uovo, 125 per un vasetto"></label>
       <label class="campo"><span>Note</span><textarea id="aNote" rows="2">${esc(d.note)}</textarea></label>
       <div class="azioni">
         ${nuovo ? `<button class="btn" id="aAnnulla">Annulla</button>` : `<button class="btn pericolo" id="aElimina">Elimina</button>`}
@@ -1451,12 +1463,12 @@
         const doppio = alimenti.find(x => (x.nome || "").toLowerCase() === nome.toLowerCase() && (!a || x.id !== a.id));
         if (doppio) { toast("C'è già un alimento con questo nome"); return; }
         const p = numero($("#aP", s).value), c = numero($("#aC", s).value), g = numero($("#aG", s).value);
-        let kcal = numero($("#aK", s).value), occhio = numero($("#aOcchio", s).value);
-        if ([p, c, g, kcal, occhio].some(x => Number.isNaN(x) || (x != null && x < 0))) { toast("Controlla i numeri: solo cifre, con la virgola"); return; }
+        let kcal = numero($("#aK", s).value), occhio = numero($("#aOcchio", s).value), pesoPezzo = numero($("#aPezzo", s).value);
+        if ([p, c, g, kcal, occhio, pesoPezzo].some(x => Number.isNaN(x) || (x != null && x < 0))) { toast("Controlla i numeri: solo cifre, con la virgola"); return; }
         if (p == null && c == null && g == null) { toast("Scrivi almeno proteine, carboidrati e grassi"); return; }
         if ((p || 0) + (c || 0) + (g || 0) > 100) { toast("Proteine + carboidrati + grassi non possono superare 100 g"); return; }
         if (kcal == null) kcal = kcalDaMacro(p, c, g);
-        const dati = { nome, gruppo: $("#aGruppo", s).value, stato, kcal, p: p || 0, c: c || 0, g: g || 0, occhio, note: $("#aNote", s).value.trim(), codice: codice || "", aggiornato: new Date().toISOString() };
+        const dati = { nome, gruppo: $("#aGruppo", s).value, stato, kcal, p: p || 0, c: c || 0, g: g || 0, occhio, pesoPezzo: pesoPezzo || null, note: $("#aNote", s).value.trim(), codice: codice || "", aggiornato: new Date().toISOString() };
         try {
           let id;
           if (nuovo) id = (await store.collection("alimenti").add(Object.assign({ origine: "mio", creato: dati.aggiornato }, dati))).id;
@@ -2085,8 +2097,11 @@ ${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}`;
     return alimenti.find(a => a.id === id) || null;
   }
   const alimentiPiuPrep = () => prep.map(p => alimentoDaFatto(p)).filter(Boolean).concat(preparazioniRic().map(r => alimentoDaRicetta(r)), alimenti);
-  /* Come si misura un alimento: "g", "pz" o tutte e due (solo le preparazioni con pezzi possono andare a pezzi) */
-  const unitaPossibili = al => !al || !al.prep ? ["g"] : [al.kcal != null ? "g" : null, al.perPezzo ? "pz" : null].filter(Boolean);
+  /* Come si misura un alimento: "g", "pz" o tutte e due (preparazioni con pezzi, alimenti con il peso di un pezzo, es. uova) */
+  const pesoPezzoAl = al => al && !al.prep && Number(al.pesoPezzo) > 0 ? Number(al.pesoPezzo) : 0;
+  const unitaPossibili = al => !al ? ["g"] : !al.prep ? (pesoPezzoAl(al) ? ["g", "pz"] : ["g"]) : [al.kcal != null ? "g" : null, al.perPezzo ? "pz" : null].filter(Boolean);
+  /* Accanto ai grammi di un alimento che ha il peso di un pezzo: "≈ 1 pz" (al mezzo pezzo) */
+  const circaPz = (al, g, pz) => { const pp = pesoPezzoAl(al); if (pz || !pp || !g) return ""; const n = Math.round(g / pp * 2) / 2; return ` (≈ ${(n || 0.5).toLocaleString("it-IT")} pz)`; };
 
   function righeRicetta(r, prof = 0) {
     return (r.ingr || []).map(x => {
@@ -2094,7 +2109,8 @@ ${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}`;
       const pz = !!x.pz;
       const g = pz ? Number(x.g) || 0 : grammiG(x, al);
       const f = fattoreAlimento(al);
-      const gF = x.occhio ? g : pz ? Math.round(g * f * 2) / 2 : arrotF(g * f);
+      /* a pezzi: preparazioni al mezzo pezzo, alimenti (uova…) al pezzo intero */
+      const gF = x.occhio ? g : pz ? (al && !al.prep ? (g ? Math.max(1, Math.round(g * f)) : 0) : Math.round(g * f * 2) / 2) : arrotF(g * f);
       return { x, al, nome: al ? al.nome : (x.nome || "ingrediente eliminato"), g, gF, occhio: !!x.occhio, pz };
     });
   }
@@ -2103,6 +2119,8 @@ ${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}`;
     if (!al || !q) return null;
     if (pz) {
       if (al.perPezzo) return dividi(al.perPezzo, 1 / q);
+      const pp = pesoPezzoAl(al);
+      if (pp && al.kcal != null) return valoriQuantita(al, q * pp, false);
       return null;
     }
     if (al.kcal == null) return al.perPezzo && al.pesoPezzo ? dividi(al.perPezzo, al.pesoPezzo / q) : null;
@@ -2194,7 +2212,7 @@ ${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}`;
         ${mG.mancanti ? `<p class="muted small" style="margin:4px 0 0">${mG.mancanti} ingredient${mG.mancanti === 1 ? "e" : "i"} senza grammi o senza valori: non contano nel totale.</p>` : ""}</div>
       <h2 class="gruppo">Ingredienti <span class="muted small" style="text-transform:none;font-family:inherit">${prepR ? "tutta la ricetta" : "a porzione"}</span></h2>
       <div class="lista" style="box-shadow:none;background:#F6F1E8">${righe.map(x => `<div class="riga"><div class="info"><div class="nome" style="white-space:normal">${esc(x.nome)}${x.x.nota ? ` <span class="muted small">${esc(x.x.nota)}</span>` : ""}</div>
-        <div class="sotto">${x.occhio ? `<span class="tag casa">a occhio${x.g ? ` · ~${x.g} g` : ""}</span>` : prepR ? `<span class="tag">${x.g} ${x.pz ? "pz" : "g"}</span>` : `<span class="tag">G ${x.g} ${x.pz ? "pz" : "g"}</span><span class="tag casa">F ${x.gF} ${x.pz ? "pz" : "g"}</span>`}</div></div></div>`).join("") || `<div class="riga muted">Nessun ingrediente</div>`}</div>
+        <div class="sotto">${x.occhio ? `<span class="tag casa">a occhio${x.g ? ` · ~${x.g} g` : ""}</span>` : prepR ? `<span class="tag">${x.g} ${x.pz ? "pz" : "g"}</span>` : `<span class="tag">G ${String(x.g).replace(".", ",")} ${x.pz ? "pz" : "g"}${circaPz(x.al, x.g, x.pz)}</span><span class="tag casa">F ${String(x.gF).replace(".", ",")} ${x.pz ? "pz" : "g"}${circaPz(x.al, x.gF, x.pz)}</span>`}</div></div></div>`).join("") || `<div class="riga muted">Nessun ingrediente</div>`}</div>
       ${(r.passaggi || []).length ? `<h2 class="gruppo">Procedimento</h2><ol class="passi">${r.passaggi.map(p => `<li>${esc(p)}</li>`).join("")}</ol>` : ""}
       ${r.abbinamenti ? `<h2 class="gruppo">Possibili abbinamenti</h2><p style="white-space:pre-wrap;margin:0">${esc(r.abbinamenti)}</p>` : ""}
       ${r.note ? `<h2 class="gruppo">Note</h2><p style="white-space:pre-wrap;margin:0">${esc(r.note)}</p>` : ""}
@@ -2336,7 +2354,7 @@ ${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}`;
       s.querySelectorAll(sel.lista + " .ingr-ed").forEach(el => {
         const rr = righe[Number(el.dataset.i)], u = rr.pz ? "pz" : "g";
         $(".iInfo", el).textContent = rr.occhio ? (rr.g ? `stima ~${rr.g} g` : "nessuna stima: scrivi i grammi")
-          : !rr.g ? (rr.pz ? "scrivi quanti pezzi" : "scrivi i grammi") : prepMode() ? "" : `Francesco ${rr.gF} ${u}`;
+          : !rr.g ? (rr.pz ? "scrivi quanti pezzi" : "scrivi i grammi") : prepMode() ? circaPz(rr.al, rr.g, rr.pz).trim() : `Francesco ${rr.gF} ${u}${circaPz(rr.al, rr.g, rr.pz)}`;
       });
     };
     const disegnaIngr = () => {
@@ -2345,14 +2363,19 @@ ${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}`;
         return `<div class="ingr-ed" data-i="${i}">
           <button type="button" class="ingr-nome" title="Tocca per sostituire">${esc(al ? al.nome : (x.nome || "ingrediente eliminato"))} <span class="sw">⇄</span><small class="iInfo"></small></button>
           <input class="iG" inputmode="decimal" value="${x.g == null ? "" : esc(String(x.g).replace(".", ","))}" placeholder="${x.occhio ? "~ g" : x.pz ? "pz" : "g"}">
-          ${al && al.prep ? `<button type="button" class="btn piccolo iUnita"${up.length < 2 ? " disabled" : ""} title="grammi o pezzi">${x.pz ? "pz" : "g"}</button>` : `<button type="button" class="btn piccolo iOcchio${x.occhio ? " on" : ""}" title="a occhio">👁</button>`}
+          ${al && (al.prep || up.includes("pz")) ? `<button type="button" class="btn piccolo iUnita"${up.length < 2 ? " disabled" : ""} title="grammi o pezzi">${x.pz ? "pz" : "g"}</button>` : ""}${al && al.prep ? "" : `<button type="button" class="btn piccolo iOcchio${x.occhio ? " on" : ""}" title="a occhio">👁</button>`}
           <button type="button" class="btn piccolo pericolo iVia" aria-label="Togli">✕</button></div>`;
       }).join("") || `<p class="muted small" style="margin:4px 0">Nessun ingrediente.</p>`;
       s.querySelectorAll(sel.lista + " .ingr-ed").forEach(el => {
         const i = Number(el.dataset.i);
         $(".iG", el).oninput = disegnaMacro;
-        const bo = $(".iOcchio", el); if (bo) bo.onclick = () => { leggiIngr(); ingr[i].occhio = !ingr[i].occhio; if (ingr[i].occhio) ingr[i].g = null; disegnaIngr(); };
-        const bu = $(".iUnita", el); if (bu) bu.onclick = () => { leggiIngr(); ingr[i].pz = !ingr[i].pz; ingr[i].g = null; disegnaIngr(); };
+        const bo = $(".iOcchio", el); if (bo) bo.onclick = () => { leggiIngr(); ingr[i].occhio = !ingr[i].occhio; if (ingr[i].occhio) { ingr[i].g = null; ingr[i].pz = false; } disegnaIngr(); };
+        const bu = $(".iUnita", el); if (bu) bu.onclick = () => {
+          leggiIngr(); const x = ingr[i], pp = pesoPezzoAl(trovaAlimento(x.alimId)), g = Number(x.g) || 0;
+          /* per gli alimenti con il peso a pezzo converto la quantità invece di cancellarla */
+          x.g = pp && g ? (x.pz ? Math.round(g * pp) : Math.max(1, Math.round(g / pp))) : null;
+          x.pz = !x.pz; x.occhio = false; disegnaIngr();
+        };
         $(".iVia", el).onclick = () => { leggiIngr(); ingr.splice(i, 1); disegnaIngr(); };
         $(".ingr-nome", el).onclick = () => {
           leggiIngr();
@@ -2466,7 +2489,7 @@ ${cfg.categorie.map(c => "- " + c.nome + ((c.sub || []).length ? " > " + c.sub.m
 ETICHETTE: ${cfg.etichette.map(e => e.nome).join(", ")}
 
 ALIMENTI NEL CATALOGO (usa questi nomi esatti):
-${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}${preparazioniRic().length ? "\nFatti in casa: " + preparazioniRic().map(r => r.nome + " (fatto in casa)").join("; ") : ""}
+${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}${preparazioniRic().length ? "\nFatti in casa: " + preparazioniRic().map(r => r.nome + " (fatto in casa)").join("; ") : ""}${alimenti.some(pesoPezzoAl) ? "\nSi possono scrivere anche a pezzi (pz): " + alimenti.filter(pesoPezzoAl).map(a => `${a.nome} (1 pz ≈ ${pesoPezzoAl(a)} g)`).join("; ") + ' — es. "- Uova intere | 2 pz"' : ""}
 
 FORMATO RICETTA (una o più, ognuna tra #RICETTA e #FINE):
 #RICETTA
@@ -2661,8 +2684,8 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
           const q = (parti[1] || "").toLowerCase();
           if (/occhio|q\.?\s*b/.test(q)) { x.occhio = true; const n = q.match(/(\d+(?:[.,]\d+)?)\s*(g|ml)?/); if (n) x.g = num(n[1]); }
           else {
-            const n = q.match(/(\d+(?:[.,]\d+)?)\s*(g|gr|grammi|ml|pz|pezz[io])?\b/);
-            if (n && n[2] && /^p/.test(n[2])) { x.g = num(n[1]); x.pz = true; }
+            const n = q.match(/(\d+(?:[.,]\d+)?)\s*(g|gr|grammi|ml|pz|pezz[io]|uov[ao])?\b/i);
+            if (n && n[2] && /^(p|u)/i.test(n[2])) { x.g = num(n[1]); x.pz = true; }   // "2 pz", "2 pezzi", "2 uova"
             else if (n && (n[2] || /^\s*\d+(?:[.,]\d+)?\s*$/.test(q))) x.g = num(n[1]);
             else if (q) r.avvisi.push(`“${x.nome}”: quantità “${parti[1]}” non in grammi, scrivila tu`);
           }
@@ -3137,12 +3160,12 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
     store = window.APStore.creaStore(sb, casa);
     $("#tabs").hidden = false; $("#btnImpostazioni").hidden = false;
     store.collection("prodotti").onSnapshot(r => { prodotti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
-    store.collection("config").onSnapshot(r => { config = {}; routine = {}; configStime = null; configObiettivi = null; configPersone = null; r.docs.forEach(d => { if (d.id === "persone") configPersone = d.data(); if (d.id === "porzioni") config = d.data(); if (d.id === "stime") configStime = d.data(); if (d.id === "obiettivi") configObiettivi = d.data(); if (d.id === "routine") routine = d.data(); if (d.id === "ricette") configRicette = d.data(); }); aggiornaVista(); }, errore);
+    store.collection("config").onSnapshot(r => { config = {}; routine = {}; configStime = null; configObiettivi = null; configPersone = null; r.docs.forEach(d => { if (d.id === "persone") configPersone = d.data(); if (d.id === "porzioni") config = d.data(); if (d.id === "stime") configStime = d.data(); if (d.id === "obiettivi") configObiettivi = d.data(); if (d.id === "routine") routine = d.data(); if (d.id === "ricette") configRicette = d.data(); if (d.id === "migrazioni") configMigrazioni = d.data(); }); caricataConfig = true; migraUova(); aggiornaVista(); }, errore);
     store.collection("ricette").onSnapshot(r => { ricette = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("varianti").onSnapshot(r => { varianti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("promemoria").onSnapshot(r => { prom = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("pasti").onSnapshot(r => { pasti = {}; r.docs.forEach(d => pasti[d.id] = d.data()); aggiornaVista(); }, errore);
-    store.collection("alimenti").onSnapshot(r => { alimenti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
+    store.collection("alimenti").onSnapshot(r => { alimenti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); caricatiAlimenti = true; migraUova(); aggiornaVista(); }, errore);
     store.collection("movimenti").onSnapshot(r => { movimenti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("offerte").onSnapshot(r => { offerte = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("infornate").onSnapshot(r => { infornate = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);

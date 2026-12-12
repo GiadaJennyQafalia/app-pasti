@@ -44,7 +44,7 @@ window.AP_ALIMENTI_BASE = [
   ["Salmone affumicato", 145, 23, 0, 5.5, "Proteine", "—", null, null],
   ["Merluzzo / pesce bianco", 80, 18, 0, 0.7, "Proteine", "crudo", null, null],
   ["Gamberi", 80, 18, 0.5, 0.8, "Proteine", "crudo", null, null],
-  ["Uova intere", 130, 12.5, 0.5, 9, "Proteine", "crudo", null, "1 uovo ≈ 55 g senza guscio"],
+  ["Uova intere", 130, 12.5, 0.5, 9, "Proteine", "crudo", null, "1 uovo medio ≈ 50 g senza guscio"],
   ["Albume", 45, 10.5, 0.7, 0.2, "Proteine", "crudo", null, null],
   ["Tofu", 125, 13, 1.5, 7.5, "Proteine", "—", null, "Varia molto tra le marche"],
   ["Seitan (confezionato)", 120, 22, 4, 2, "Proteine", "—", null, "Quello fatto in casa avrà i valori calcolati dalla sua ricetta"],
