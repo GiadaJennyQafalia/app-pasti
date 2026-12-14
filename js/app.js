@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.26.0";
+  const VERSIONE_APP = "0.28.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -136,11 +136,12 @@
   function render() {
     if (vista === "settimana") { $("#fab").hidden = true; return renderSettimana(); }
     const fab = $("#fab");
-    fab.hidden = !(vista === "dispensa" && filtroLuogo !== "consumi" && filtroLuogo !== "storico" || vista === "promemoria" || vista === "ricette");
+    fab.hidden = !(vista === "dispensa" && filtroLuogo !== "consumi" && filtroLuogo !== "storico" || vista === "promemoria" || vista === "ricette" || vista === "abbinamenti");
     if (vista === "dispensa") renderDispensa();
     else if (vista === "spesa") renderSpesa();
     else if (vista === "ricette") renderRicette();
     else if (vista === "promemoria") renderPromemoria();
+    else if (vista === "abbinamenti") renderAbbinamenti();
   }
   function renderInArrivo(titolo, testo) {
     view.innerHTML = `<div class="vuoto"><b>${esc(titolo)}</b>${esc(testo)}<br><br><span class="small">Arriva nel prossimo passo.</span></div>`;
@@ -968,13 +969,14 @@
         <button class="chip cons" data-v="storico">🕓 Storico</button>
         ${LUOGHI.map(l => `<button class="chip" data-v="${l.id}">${esc(l.nome)}<span class="n">${conta(l.id)}</span></button>`).join("")}
       </div>
-      ${filtroLuogo === "casa" || filtroLuogo === "consumi" || filtroLuogo === "storico" ? "" : `<input class="cerca" id="cerca" type="search" placeholder="Cerca un prodotto…" value="${esc(testoCerca)}" autocomplete="off">`}
+      ${filtroLuogo === "casa" || filtroLuogo === "consumi" || filtroLuogo === "storico" ? "" : `<div class="cerca-altro"><input class="cerca" id="cerca" type="search" placeholder="Cerca un prodotto…" value="${esc(testoCerca)}" autocomplete="off"><button type="button" class="btn piccolo" id="dAltro">⋯ Altro</button></div>`}
       <div id="elenco"></div>`;
     view.querySelectorAll("#chips .chip").forEach(c => {
       c.setAttribute("aria-pressed", String(c.dataset.v === filtroLuogo));
       c.onclick = () => { filtroLuogo = c.dataset.v; $("#fab").hidden = filtroLuogo === "consumi" || filtroLuogo === "storico"; renderDispensa(); };
     });
     const ce = $("#cerca"); if (ce) ce.oninput = e => { testoCerca = e.target.value; renderElenco(); };
+    const da = $("#dAltro"); if (da) da.onclick = menuDispensa;
     renderElenco();
   }
 
@@ -1188,6 +1190,7 @@
     if (p.base) sotto.push(`<span class="tag base">base</span>`);
     if (p.orto) sotto.push(`<span class="tag">orto</span>`);
     sotto.push(`<span>${descrConf(c)}</span>`);
+    if (p.marca) sotto.push(`<span class="muted">${esc(p.marca)}</span>`);
     /* vasetti: con più di 5 confezioni le piene si riassumono in "N×" */
     const piene = c.filter(v => v === 3).length;
     let vasi;
@@ -1236,9 +1239,254 @@
       });
     });
   }
+  /* confezioni nella scheda: una riga per confezione con il suo livello; ✕ = finita */
+  function editorConfezioni(box, iniziali, onCambio) {
+    let conf = ordinaConf(iniziali);
+    const disegna = () => {
+      box.innerHTML = (conf.length ? conf.map((l, k) => `<div class="conf-riga">${vasetto(l)}<span class="conf-n">${k + 1}</span>
+          <div class="scelta piccola" data-ci="${k}">${[3, 2, 1].map(v => `<button type="button" data-v="${v}"${l === v ? ' aria-pressed="true"' : ""}>${LIVELLI[v]}</button>`).join("")}<button type="button" data-v="0" aria-label="Finita: togli la confezione">✕</button></div></div>`).join("")
+        : `<p class="muted small" style="margin:2px 4px 6px">Finito: nessuna confezione in casa.</p>`) +
+        `<button type="button" class="btn" id="fAggConf" style="width:100%;margin-top:6px">+ Confezione piena</button>`;
+      box.querySelectorAll("[data-ci] button").forEach(b => b.onclick = () => {
+        const k = Number(b.parentElement.dataset.ci), v = Number(b.dataset.v);
+        if (v === 0) conf.splice(k, 1); else conf[k] = v;
+        conf = ordinaConf(conf); onCambio(conf); disegna();
+      });
+      $("#fAggConf", box).onclick = () => { conf = ordinaConf(conf.concat(3)); onCambio(conf); disegna(); };
+    };
+    disegna();
+  }
   async function aggiungiConfezione(id) {
     const p = prodotti.find(x => x.id === id); if (!p) return;
     if (await salvaConf(p, confDi(p).concat(3), { patch: { inLista: false } })) toast(`${p.nome}: una confezione in più`);
+  }
+
+  /* ---------- CARICO DELLA DISPENSA CON CLAUDE (v0.27.0) ----------
+     Menu "⋯ Altro" in Dispensa → copia le istruzioni per Claude (foto degli scaffali o lista) → incolla la risposta #DISPENSA →
+     anteprima per luogo: prodotti nuovi o da aggiornare (le confezioni della foto sostituiscono quelle segnate),
+     basi scelte da Giada, alimento collegato da solo (catalogo, oppure Open Food Facts se c'è la marca). */
+  function menuDispensa() {
+    apriScheda(`<h3>Altro</h3>
+      <div class="menu-voci">
+        <button type="button" class="menu-voce" id="mdCopia"><b>🤖 Carica con Claude</b><span class="small muted">Copia le istruzioni, poi incollale in una chat del Project con le foto degli scaffali o una lista</span></button>
+        <button type="button" class="menu-voce" id="mdImporta"><b>📥 Importa dispensa</b><span class="small muted">Incolla la risposta di Claude (#DISPENSA) e controlla l'anteprima</span></button>
+      </div>
+      <div class="azioni"><button class="btn" id="mdChiudi">Chiudi</button></div>`, (s, chiudi) => {
+      $("#mdChiudi", s).onclick = chiudi;
+      $("#mdCopia", s).onclick = () => { chiudi(); copiaTestoClaude(testoDispensaPerClaude(), "Copiato: incollalo nella chat con Claude insieme alle foto o alla lista"); };
+      $("#mdImporta", s).onclick = () => { chiudi(); setTimeout(importaDispensa, 60); };
+    });
+  }
+  function testoDispensaPerClaude() {
+    const gia = LUOGHI.map(l => [l.nome, prodotti.filter(p => p.luogo === l.id).map(p => p.nome).sort((x, y) => x.localeCompare(y, "it"))]).filter(([, l]) => l.length);
+    return `APP PASTI · dispensa per Claude (${new Date().toLocaleDateString("it-IT")})
+
+Ti mando le foto degli scaffali (oppure una lista scritta da me). Trascrivi i prodotti alimentari, una riga per prodotto, tra #DISPENSA e #FINE:
+
+#DISPENSA
+- Dispensa cucina | Passata di pomodoro | Mutti | 2 piene, 1 a metà | Condimenti
+- Frigo | Yogurt greco 0% | Fage | 3 piene | Latticini
+- Freezer | Piselli | | 1 quasi finita | Verdure
+#FINE
+
+Campi separati da "|":
+1. luogo, uno di: ${LUOGHI.map(l => l.nome).join(", ")}
+2. nome generico del prodotto, senza marca (es. "Ceci in scatola", "Pasta integrale")
+3. marca, se si legge o se te la scrivo io; altrimenti lascia il campo vuoto
+4. confezioni: quante e quanto sono piene (piene, a metà, quasi finite). Una confezione chiusa o di cui non si vede il contenuto è piena. Confezioni uguali dello stesso prodotto vanno in una riga sola (es. "3 piene").
+5. categoria, una di: ${GRUPPI_ALIM.join(", ")}
+
+Non inventare prodotti che non si vedono e non mettere le cose fatte in casa (sughi, muffin, legumi cotti in barattolo): quelle si segnano a parte nell'app.
+Per un prodotto che ho già, usa lo stesso nome qui sotto, così lo aggiorno invece di crearne uno nuovo.
+${gia.length ? `\nPRODOTTI GIÀ NELL'APP:\n${gia.map(([n, l]) => `${n}: ${l.join("; ")}`).join("\n")}` : "\nNell'app la dispensa è ancora vuota."}`;
+  }
+  /* "2 piene, 1 a metà, 1 quasi finita" → [3, 3, 2, 1] */
+  function confDaTesto(t) {
+    const x = normNome(t);
+    if (/^(finit[oaie]|vuot[oaie]|0)$/.test(x)) return [];
+    const out = [];
+    const re = /(\d+)?\s*(piene|piena|pieni|pieno|nuov[aeio]|chius[aeio]|a meta|meta|quasi finit[aeio]|poc[ao]|poche|pochi)/g;
+    let m, trovato = false;
+    while ((m = re.exec(x))) {
+      trovato = true;
+      const n = Math.min(30, Number(m[1] || 1)), w = m[2];
+      const l = /^(pien|nuov|chius)/.test(w) ? 3 : /meta/.test(w) ? 2 : 1;
+      for (let i = 0; i < n; i++) out.push(l);
+    }
+    if (!trovato) { const n = x.match(/^(\d+)/); return n ? Array(Math.min(30, Number(n[1]))).fill(3) : null; }
+    return ordinaConf(out);
+  }
+  const luogoDaTesto = t => { const x = normNome(t); if (!x) return null; const l = LUOGHI.find(l => normNome(l.nome) === x) || LUOGHI.find(l => normNome(l.nome).includes(x) || x.includes(normNome(l.nome))) || LUOGHI.find(l => normNome(l.nome).split(" ")[0] === x.split(" ")[0]); return l ? l.id : null; };
+  const gruppoDaTesto = t => GRUPPI_ALIM.find(g => normNome(g) === normNome(t)) || null;
+  function leggiDispensaClaude(testo) {
+    const t = String(testo || "").replace(/\r/g, "").replace(/[*`]/g, "");
+    const blocchi = /#\s*DISPENSA/i.test(t) ? t.split(/#\s*DISPENSA/i).slice(1).map(b => b.split(/#\s*FINE/i)[0]) : [t];
+    const out = [];
+    blocchi.forEach(b => b.split("\n").forEach(riga => {
+      const r = riga.trim();
+      if (!/^[-•–]\s*/.test(r) || !r.includes("|")) return;
+      const campi = r.replace(/^[-•–]\s*/, "").split("|").map(x => x.trim());
+      let luogo = luogoDaTesto(campi[0]), i0 = 1;
+      if (!luogo) { luogo = "dispensa"; i0 = 0; }   // manca il luogo: il primo campo è il nome
+      const nome = campi[i0]; if (!nome) return;
+      const o = { luogo, nome, marca: "", conf: null, categoria: null };
+      campi.slice(i0 + 1).forEach(c => {
+        if (!c) return;
+        const cat = gruppoDaTesto(c); if (cat && !o.categoria) { o.categoria = cat; return; }
+        const k = confDaTesto(c); if (k && o.conf === null) { o.conf = k; return; }
+        if (!o.marca) o.marca = c;
+      });
+      if (o.conf === null) o.conf = [3];
+      /* stessa riga ripetuta (stesso nome e luogo): le confezioni si sommano */
+      const gia = out.find(x => normNome(x.nome) === normNome(o.nome) && x.luogo === o.luogo && normNome(x.marca) === normNome(o.marca));
+      if (gia) gia.conf = ordinaConf(gia.conf.concat(o.conf)); else out.push(o);
+    }));
+    return out;
+  }
+  function importaDispensa() {
+    apriScheda(`<h3>Importa dispensa</h3>
+      <p class="muted small" style="margin:-6px 0 8px">1. "Copia istruzioni per Claude" e incollale in una chat del Project con le foto degli scaffali o una lista. 2. Incolla qui la risposta.</p>
+      <textarea id="idTesto" rows="10" placeholder="#DISPENSA&#10;- Frigo | Yogurt greco | Fage | 2 piene | Latticini&#10;#FINE"></textarea>
+      <p class="muted small" id="idMsg" style="margin:6px 2px 0"></p>
+      <div class="azioni"><button class="btn" id="idCopia">Copia istruzioni per Claude</button><button class="btn primario" id="idLeggi">Leggi</button></div>`, (s, chiudi) => {
+      $("#idCopia", s).onclick = () => copiaTestoClaude(testoDispensaPerClaude(), "Copiato: incollalo nella chat con Claude insieme alle foto o alla lista");
+      $("#idLeggi", s).onclick = () => {
+        const lette = leggiDispensaClaude($("#idTesto", s).value);
+        if (!lette.length) { $("#idMsg", s).textContent = "Non trovo prodotti: servono righe che iniziano con “-”, con i campi separati da “|”."; return; }
+        chiudi(); setTimeout(() => anteprimaDispensa(lette), 60);
+      };
+    });
+  }
+  function abbinaAlimentoNome(nome) {
+    const esatto = alimenti.find(a => normNome(a.nome) === normNome(nome));
+    if (esatto) return { alimId: esatto.id, modo: "auto" };
+    const cand = alimenti.map(a => [a, punteggioAlimento(a, nome)]).filter(([, k]) => k >= 20).sort((x, y) => y[1] - x[1])[0];
+    return cand ? { alimId: cand[0].id, modo: "proposto" } : null;
+  }
+  function anteprimaDispensa(lette) {
+    const righe = lette.map(o => {
+      const es = prodotti.find(p => normNome(p.nome) === normNome(o.nome) && (!o.marca || !p.marca || normNome(p.marca) === normNome(o.marca)));
+      const ab = es && es.alimentoId ? { alimId: es.alimentoId, modo: "auto" } : abbinaAlimentoNome(o.nome);
+      return Object.assign({}, o, { es: es || null, base: es ? !!es.base : false, alimId: ab ? ab.alimId : null, modoAl: ab ? ab.modo : null, off: null, cercaOff: !ab && !!o.marca, via: false });
+    });
+    apriScheda(`<h3>${righe.length} ${righe.length === 1 ? "prodotto" : "prodotti"}</h3>
+      <p class="muted small" style="margin:-6px 0 8px">Spunta le <b>basi</b> (quelle che non devono mai mancare). Per i prodotti che hai già, le confezioni lette qui prendono il posto di quelle segnate. Verde = valori collegati, giallo = da controllare, rosa = senza valori (si possono collegare dopo).</p>
+      <p class="small" id="adOff" style="margin:0 4px 8px"></p>
+      <div id="adLista"></div>
+      <div class="azioni"><button class="btn" id="adAnnulla">Annulla</button><button class="btn primario" id="adOk">Importa</button></div>`, (s, chiudi) => {
+      const disegna = () => {
+        const attive = righe.filter(r => !r.via);
+        $("#adOk", s).textContent = `Importa ${attive.length}`;
+        $("#adLista", s).innerHTML = LUOGHI.map(l => [l, righe.map((r, i) => [r, i]).filter(([r]) => r.luogo === l.id)]).filter(([, l]) => l.length).map(([l, rr]) =>
+          `<p class="sotto-gruppo">${esc(l.nome)}</p>` + rr.map(([r, i]) => {
+            const al = r.alimId && alimenti.find(a => a.id === r.alimId);
+            const stato = r.via ? "" : al ? (r.modoAl === "proposto" ? "forse" : "ok") : r.off ? (r.offForse ? "forse" : "ok") : "nuovo";
+            const valori = al ? `→ ${esc(al.nome)}` : r.off ? `→ Open Food Facts: ${esc(r.off.nome)}${r.off.kcal != null ? ` · ${r.off.kcal} kcal` : ""}` : r.cercaOff ? "cerco su Open Food Facts…" : r.marca && !r.es ? "senza valori (non trovato su Open Food Facts)" : "senza valori";
+            const prima = r.es ? `<span class="tag">aggiorna</span> <span class="muted">era ${esc(descrConf(confDi(r.es)))}</span>` : `<span class="tag casa">nuovo</span>`;
+            return `<div class="ab-riga ${stato}${r.via ? " spento" : ""}">
+              <div class="ab-testo"><b>${esc(r.nome)}</b>${r.marca ? ` <span class="small muted">${esc(r.marca)}</span>` : ""}
+                <div class="small ad-conf">${r.conf.length ? r.conf.map(v => vasetto(v)).join("") : vasetto(0)} ${esc(descrConf(r.conf))}${r.categoria ? ` · ${esc(r.categoria)}` : ""}</div>
+                <div class="small">${prima}</div>
+                <div class="small">${valori}</div>
+                <label class="spunta piccola"><input type="checkbox" data-adbase="${i}" ${r.base ? "checked" : ""} ${r.via ? "disabled" : ""}> Base</label></div>
+              <div class="ab-azioni">${r.via ? `<button type="button" class="btn piccolo" data-adrim="${i}">Rimetti</button>` : `<button type="button" class="btn piccolo" data-admod="${i}">Modifica</button><button type="button" class="btn piccolo" data-adval="${i}">Valori</button><button type="button" class="btn piccolo" data-advia="${i}" aria-label="Togli dall'import">✕</button>`}</div></div>`;
+          }).join("")).join("");
+        s.querySelectorAll("[data-adbase]").forEach(c => c.onchange = () => { righe[Number(c.dataset.adbase)].base = c.checked; });
+        s.querySelectorAll("[data-advia]").forEach(b => b.onclick = () => { righe[Number(b.dataset.advia)].via = true; disegna(); });
+        s.querySelectorAll("[data-adrim]").forEach(b => b.onclick = () => { righe[Number(b.dataset.adrim)].via = false; disegna(); });
+        s.querySelectorAll("[data-admod]").forEach(b => b.onclick = () => modificaRigaDispensa(righe[Number(b.dataset.admod)], disegna));
+        s.querySelectorAll("[data-adval]").forEach(b => b.onclick = () => {
+          const r = righe[Number(b.dataset.adval)];
+          scegliAlimento(r.nome, al => { if (al) { r.alimId = al.id; r.modoAl = "auto"; r.off = null; r.cercaOff = false; } disegna(); });
+        });
+      };
+      disegna();
+      /* Open Food Facts per i prodotti con la marca e senza alimento nel catalogo, uno alla volta */
+      (async () => {
+        const daCercare = righe.filter(r => r.cercaOff);
+        for (let k = 0; k < daCercare.length; k++) {
+          const r = daCercare[k];
+          if (!document.body.contains(s)) return;
+          $("#adOff", s).textContent = `Cerco su Open Food Facts… ${k + 1} di ${daCercare.length}`;
+          try {
+            const trovati = await window.APValori.cercaOFFNome(`${r.nome} ${r.marca}`);
+            /* vale solo se il nome ha almeno una parola in comune; con la marca uguale è verde, altrimenti giallo */
+            const m = normNome(r.marca), parole = normNome(r.nome).split(" ").filter(w => w.length > 2 && !PAROLE_VUOTE.includes(w));
+            const simile = x => { const n = normNome(x.nome).split(" "); return parole.some(w => n.some(y => y.startsWith(w.slice(0, 5)) || w.startsWith(y.slice(0, 5)) && y.length > 3)); };
+            const marcaOk = x => m && (normNome(x.marca).includes(m) || m.includes(normNome(x.marca)) && normNome(x.marca));
+            const buoni = trovati.filter(x => x.completo && simile(x));
+            r.off = buoni.find(marcaOk) || buoni[0] || null;
+            r.offForse = !!r.off && !marcaOk(r.off);
+          } catch (e) { r.off = null; }
+          if (!r.cercaOff) continue;   // nel frattempo è stato scelto a mano
+          r.cercaOff = false;
+          if (document.body.contains(s)) disegna();
+        }
+        if (document.body.contains(s)) $("#adOff", s).textContent = daCercare.length ? "Ricerca su Open Food Facts finita: controlla i valori trovati (giallo/verde) prima di importare." : "";
+      })();
+      $("#adAnnulla", s).onclick = chiudi;
+      $("#adOk", s).onclick = async () => {
+        const attive = righe.filter(r => !r.via);
+        if (!attive.length) return toast("Nessun prodotto da importare");
+        const btn = $("#adOk", s); btn.disabled = true; btn.textContent = "Importo…";
+        try {
+          for (const r of attive) {
+            let alimId = r.alimId;
+            if (!alimId && r.off) {   // valori da Open Food Facts → alimento nuovo nel catalogo
+              const ora = new Date().toISOString();
+              const ref = await store.collection("alimenti").add({ nome: r.off.nome || r.nome, kcal: r.off.kcal, p: r.off.p, c: r.off.c, g: r.off.g, gruppo: r.categoria || "Altro", stato: "pronto", occhio: null, codice: r.off.codice || "", fonte: "off", origine: "mio", note: "Valori da Open Food Facts" + (r.off.quantita ? ` · confezione ${r.off.quantita}` : ""), creato: ora, aggiornato: ora });
+              alimId = ref && ref.id;
+            }
+            const peso = r.off ? pesoDaQuantita(r.off.quantita) : null;
+            const ora = new Date().toISOString();
+            if (r.es) {
+              const p = r.es, prima = confDi(p);
+              const patch = { conf: ordinaConf(r.conf), modo: "conf", luogo: r.luogo, base: !!r.base, aggiornato: ora };
+              if (r.marca) patch.marca = r.marca;
+              if (r.categoria && !p.categoria) patch.categoria = r.categoria;
+              if (alimId && !p.alimentoId) patch.alimentoId = alimId;
+              if (peso && !p.pesoConf) patch.pesoConf = peso;
+              if (patch.conf.length) patch.inLista = false;
+              await store.collection("prodotti").doc(p.id).update(patch);
+              const tipo = tipoCambio(prima, patch.conf, true);
+              if (tipo) registra({ tipo, separato: true, prodId: p.id, nome: p.nome, da: prima, a: patch.conf, livello: true });
+            } else {
+              const dati = { nome: r.nome, marca: r.marca || null, luogo: r.luogo, modo: "conf", conf: ordinaConf(r.conf), base: !!r.base, categoria: r.categoria || null, alimentoId: alimId || null, pesoConf: peso || null, scadenza: null, orto: false, note: "", creato: ora, aggiornato: ora };
+              const ref = await store.collection("prodotti").add(dati);
+              registra({ tipo: "nuovo", separato: true, prodId: ref && ref.id, nome: r.nome, a: dati.conf, livello: true });
+            }
+          }
+          chiudi();
+          const nn = attive.filter(r => !r.es).length, na = attive.length - nn;
+          toast([nn ? `${nn} ${nn === 1 ? "nuovo" : "nuovi"}` : "", na ? `${na} ${na === 1 ? "aggiornato" : "aggiornati"}` : ""].filter(Boolean).join(" · "));
+        } catch (e) { btn.disabled = false; btn.textContent = `Importa ${attive.length}`; errore(e); }
+      };
+    });
+  }
+  function modificaRigaDispensa(r, poi) {
+    let conf = r.conf.slice(), luogo = r.luogo;
+    apriScheda(`<h3>Modifica</h3>
+      <label class="campo"><span>Nome</span><input id="mrNome" value="${esc(r.nome)}" autocomplete="off"></label>
+      <label class="campo"><span>Marca</span><input id="mrMarca" value="${esc(r.marca || "")}" autocomplete="off"></label>
+      <div class="campo"><span>Confezioni</span><div id="mrConf"></div></div>
+      <div class="campo"><span>Dove sta</span><div class="scelta" id="mrLuogo">${LUOGHI.map(l => `<button type="button" data-v="${l.id}">${esc(l.nome)}</button>`).join("")}</div></div>
+      <label class="campo"><span>Categoria</span><select id="mrCat"><option value="">—</option>${GRUPPI_ALIM.map(g => `<option value="${g}"${r.categoria === g ? " selected" : ""}>${g}</option>`).join("")}</select></label>
+      <div class="azioni"><button class="btn" id="mrAnnulla">Annulla</button><button class="btn primario" id="mrOk">Fatto</button></div>`, (s, chiudi) => {
+      editorConfezioni($("#mrConf", s), conf, c => { conf = c; });
+      scelta($("#mrLuogo", s), luogo, v => { luogo = v; });
+      $("#mrAnnulla", s).onclick = chiudi;
+      $("#mrOk", s).onclick = () => {
+        const nome = $("#mrNome", s).value.trim(); if (!nome) return toast("Scrivi il nome");
+        const cambioNome = normNome(nome) !== normNome(r.nome), marca = $("#mrMarca", s).value.trim();
+        Object.assign(r, { nome, marca, conf, luogo, categoria: $("#mrCat", s).value || null });
+        if (cambioNome) {   // nome diverso: ricontrollo se c'è già e quale alimento collegare
+          r.es = prodotti.find(p => normNome(p.nome) === normNome(nome)) || null;
+          if (r.es) r.base = !!r.es.base;
+          const ab = abbinaAlimentoNome(nome); r.alimId = ab ? ab.alimId : null; r.modoAl = ab ? ab.modo : null; r.off = null;
+        }
+        chiudi(); poi();
+      };
+    });
   }
 
   /* "400 g", "1 kg", "2 x 125 g", "750 ml" → grammi (ml contati come g) */
@@ -1264,6 +1512,7 @@
       <h3>${nuovo ? "Nuovo prodotto" : "Modifica prodotto"}</h3>
       ${nuovo ? "" : storicoElementoHtml(p.id, false)}
       <label class="campo"><span>Nome</span><input id="fNome" value="${esc(d.nome)}" placeholder="es. Ceci in scatola" autocomplete="off"></label>
+      <label class="campo"><span>Marca (facoltativa)</span><input id="fMarca" value="${esc(d.marca || "")}" placeholder="es. Mutti" autocomplete="off"></label>
       <div class="campo"><span>Valori nutrizionali</span><div id="fValori"></div></div>
       <div class="campo"><span>Confezioni</span><div id="fConf"></div></div>
       <label class="spunta"><input type="checkbox" id="fBase" ${d.base ? "checked" : ""}> Base da avere sempre in casa</label>
@@ -1307,21 +1556,7 @@
         if (b("#vTogli")) b("#vTogli").onclick = () => { alimentoId = null; disegnaValori(); };
       };
       disegnaValori();
-      /* confezioni: una riga per confezione con il suo livello; ✕ = finita */
-      const disegnaConf = () => {
-        const box = $("#fConf", s);
-        box.innerHTML = (conf.length ? conf.map((l, k) => `<div class="conf-riga">${vasetto(l)}<span class="conf-n">${k + 1}</span>
-            <div class="scelta piccola" data-ci="${k}">${[3, 2, 1].map(v => `<button type="button" data-v="${v}"${l === v ? ' aria-pressed="true"' : ""}>${LIVELLI[v]}</button>`).join("")}<button type="button" data-v="0" aria-label="Finita: togli la confezione">✕</button></div></div>`).join("")
-          : `<p class="muted small" style="margin:2px 4px 6px">Finito: nessuna confezione in casa.</p>`) +
-          `<button type="button" class="btn" id="fAggConf" style="width:100%;margin-top:6px">+ Confezione piena</button>`;
-        box.querySelectorAll("[data-ci] button").forEach(b => b.onclick = () => {
-          const k = Number(b.parentElement.dataset.ci), v = Number(b.dataset.v);
-          if (v === 0) conf.splice(k, 1); else conf[k] = v;
-          conf = ordinaConf(conf); disegnaConf();
-        });
-        $("#fAggConf", box).onclick = () => { conf = ordinaConf(conf.concat(3)); disegnaConf(); };
-      };
-      disegnaConf();
+      editorConfezioni($("#fConf", s), conf, c => { conf = c; });
       scelta($("#fLuogo", s), luogo, v => luogo = v);
       if (nuovo) setTimeout(() => $("#fNome", s).focus(), 50);
 
@@ -1330,7 +1565,7 @@
         if (!nome) { $("#fNome", s).focus(); toast("Scrivi il nome del prodotto"); return; }
         const pc = Number(String($("#fPesoConf", s).value).replace(",", "."));
         const dati = {
-          nome, luogo, modo: "conf", conf: ordinaConf(conf),
+          nome, marca: $("#fMarca", s).value.trim() || null, luogo, modo: "conf", conf: ordinaConf(conf),
           scadenza: $("#fScad", s).value || null,
           orto: $("#fOrto", s).checked,
           base: $("#fBase", s).checked,
@@ -1447,6 +1682,7 @@
     const v = x => x == null ? "" : String(x).replace(".", ",");
     apriScheda(`
       <h3>${nuovo ? "Nuovo alimento" : "Modifica alimento"}</h3>
+      ${(() => { const sp = !nuovo && saporeDiAlimento(a); return sp ? `<button type="button" class="btn" id="aAbb" style="width:100%;margin:-4px 0 10px">${esc(emojiSapore(sp))} Abbinamenti di ${esc(sp.nome)} (${Object.keys(sp.abb || {}).length})</button>` : ""; })()}
       <label class="campo"><span>Nome</span><input id="aNome" value="${esc(d.nome)}" placeholder="es. Yogurt alla frutta Lidl" autocomplete="off"></label>
       <label class="campo"><span>Gruppo</span><select id="aGruppo">${GRUPPI_ALIM.map(g => `<option${g === d.gruppo ? " selected" : ""}>${esc(g)}</option>`).join("")}</select></label>
       <div class="campo"><span>I valori sono riferiti all'alimento</span><div class="scelta" id="aStato"><button type="button" data-v="crudo">Crudo</button><button type="button" data-v="cotto">Cotto</button><button type="button" data-v="—">Pronto</button></div></div>
@@ -1474,6 +1710,7 @@
         ${nuovo ? `<button class="btn" id="aAnnulla">Annulla</button>` : `<button class="btn pericolo" id="aElimina">Elimina</button>`}
         <button class="btn primario" id="aSalva">Salva</button>
       </div>`, (s, chiudi) => {
+      if ($("#aAbb", s)) $("#aAbb", s).onclick = () => { const sp = saporeDiAlimento(a); if (sp) vediSapore(sp.id); };
       let stato = d.stato || "crudo";
       scelta($("#aStato", s), stato, x => stato = x);
       const stima = () => {
@@ -2710,6 +2947,7 @@ Finiti nelle ultime 2 settimane: ${finiti.length ? finiti.join("; ") : "niente r
 
 OFFERTE VALIDE
 ${off.length ? off.join("\n") : "- nessuna importata (vedi domanda 5)"}
+${(() => { const no = [], pref = []; sapori.forEach(x => abbDi(x).forEach(([y, v]) => { if (x.nome.localeCompare(y.nome, "it") < 0) { if (v.piace === "no") no.push(`${x.nome} + ${y.nome}`); if (v.pref) pref.push(`${x.nome} + ${y.nome}`); } })); return no.length || pref.length ? `\nGUSTI (dagli abbinamenti)\n${pref.length ? `Abbinamenti preferiti: ${pref.join("; ")}\n` : ""}${no.length ? `Non ci piacciono (non proporli): ${no.join("; ")}\n` : ""}` : ""; })()}
 
 FORMATO DELLA RISPOSTA (dopo le mie risposte)
 #PIANO
@@ -3237,6 +3475,338 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
     if (await salvaConf(p, nuove, { tipo: "comprato", separato: true, patch: { inLista: false } })) toast(`${p.nome} aggiornato`);
   }
 
+  /* ---------- ABBINAMENTI (v0.28.0) ----------
+     Galleria di ingredienti (collezione "sapori": nome, tipo, emoji, abb) divisi per tipo (config "sapori".tipi, modificabili).
+     abb = { idAltroIngrediente: { pref, piace: "G"|"F"|"GF"|"no"|null, nota } } ed è copiato su tutti e due gli ingredienti:
+     un abbinamento vale nei due sensi. Collegati al catalogo per nome. Base di partenza da Claude (#ABBINAMENTI). */
+  const TIPI_SAPORI_BASE = [
+    { id: "spezie", nome: "Spezie", emoji: "🌶️" }, { id: "erbe", nome: "Erbe aromatiche", emoji: "🌿" }, { id: "sali", nome: "Sali", emoji: "🧂" },
+    { id: "verdure", nome: "Verdure", emoji: "🥕" }, { id: "frutta", nome: "Frutta", emoji: "🍎" }, { id: "carne", nome: "Carne", emoji: "🍗" },
+    { id: "pesce", nome: "Pesce", emoji: "🐟" }, { id: "latticini", nome: "Latticini e formaggi", emoji: "🧀" }, { id: "uova", nome: "Uova", emoji: "🥚" },
+    { id: "legumi", nome: "Legumi", emoji: "🫘" }, { id: "cereali", nome: "Cereali e pasta", emoji: "🌾" }, { id: "secca", nome: "Frutta secca e semi", emoji: "🥜" },
+    { id: "condimenti", nome: "Condimenti e salse", emoji: "🫒" }, { id: "dolci", nome: "Dolci", emoji: "🍫" }, { id: "altro", nome: "Altro", emoji: "✨" }
+  ];
+  let sapori = [], configSapori = null, filtroTipoS = "", cercaS = "";
+  const tipiSapori = () => (configSapori && Array.isArray(configSapori.tipi) && configSapori.tipi.length ? configSapori.tipi : TIPI_SAPORI_BASE);
+  const tipoSapore = id => tipiSapori().find(t => t.id === id) || tipiSapori().find(t => t.id === "altro") || { id: "altro", nome: "Altro", emoji: "✨" };
+  const emojiSapore = x => x.emoji || tipoSapore(x.tipo).emoji;
+  const coloreTipo = id => COLORI_SCH[Math.max(0, tipiSapori().findIndex(t => t.id === id)) % COLORI_SCH.length];
+  const abbDi = x => Object.entries(x.abb || {}).map(([id, v]) => [sapori.find(y => y.id === id), v || {}]).filter(([y]) => y);
+  const PIACE = { G: "Giada", F: "Francesco", GF: "Tutti e due", no: "Non ci piace" };
+  function tipoDaTesto(t) {
+    const x = normNome(t); if (!x) return null;
+    const l = tipiSapori();
+    const k = l.find(y => normNome(y.nome) === x) || l.find(y => normNome(y.nome).split(" ")[0] === x.split(" ")[0]) || l.find(y => normNome(y.nome).startsWith(x.slice(0, 5)));
+    return k ? k.id : null;
+  }
+  const saporeDaNome = n => sapori.find(s => normNome(s.nome) === normNome(n));
+  const alimentoDiSapore = s => alimenti.find(a => normNome(a.nome) === normNome(s.nome)) || alimenti.find(a => normNome(a.nome).split(" ")[0] === normNome(s.nome));
+  const saporeDiAlimento = a => a && (saporeDaNome(a.nome) || sapori.find(s => normNome(a.nome).split(" ")[0] === normNome(s.nome)));
+  const salvaTipiSapori = tipi => store.collection("config").doc("sapori").update({ tipi });
+
+  function renderAbbinamenti() {
+    view.innerHTML = `
+      <div class="cerca-altro"><input class="cerca" id="cercaS" type="search" placeholder="Cerca un ingrediente…" value="${esc(cercaS)}" autocomplete="off"><button type="button" class="btn piccolo" id="sapAltro">⋯ Altro</button></div>
+      <div class="chips" id="chipsS" style="margin-top:10px"></div>
+      <div id="galleria"></div>`;
+    $("#cercaS").oninput = e => { cercaS = e.target.value; renderGalleria(); };
+    $("#sapAltro").onclick = menuSapori;
+    renderChipsSapori();
+    renderGalleria();
+  }
+  function renderChipsSapori() {
+    const el = $("#chipsS"); if (!el) return;
+    const conta = id => sapori.filter(s => tipoSapore(s.tipo).id === id).length;
+    if (filtroTipoS && !conta(filtroTipoS)) filtroTipoS = "";
+    el.innerHTML = `<button class="chip" data-v="">Tutti<span class="n">${sapori.length}</span></button>` + tipiSapori().map(t => { const n = conta(t.id); return n ? `<button class="chip" data-v="${t.id}">${t.emoji} ${esc(t.nome)}<span class="n">${n}</span></button>` : ""; }).join("");
+    scelta(el, filtroTipoS, v => { filtroTipoS = v; renderGalleria(); });
+  }
+  function renderGalleria() {
+    const el = $("#galleria"); if (!el) return;
+    if (!sapori.length) {
+      el.innerHTML = `<div class="vuoto"><b>Ancora nessun ingrediente</b>Qui costruisci il vocabolario degli abbinamenti: apri un ingrediente e vedi con cosa sta bene, diviso per tipo.<br><br><button class="btn primario" id="sapVuotoClaude">🤖 Base di partenza con Claude</button><br><br><span class="small">Oppure premi + per aggiungerne uno a mano.</span></div>`;
+      $("#sapVuotoClaude", el).onclick = menuSapori;
+      return;
+    }
+    const q = normNome(cercaS);
+    const lista = sapori.filter(s => (!filtroTipoS || tipoSapore(s.tipo).id === filtroTipoS) && (!q || normNome(s.nome).includes(q))).sort((a, b) => a.nome.localeCompare(b.nome, "it"));
+    if (!lista.length) { el.innerHTML = `<div class="vuoto">Nessun ingrediente trovato.${cercaS.trim() ? `<br><br><button class="btn" id="sapNuovoCerca">Aggiungi “${esc(cercaS.trim())}”</button>` : ""}</div>`; const b = $("#sapNuovoCerca", el); if (b) b.onclick = () => formSapore(null, { nome: cercaS.trim() }); return; }
+    el.innerHTML = tipiSapori().map(t => [t, lista.filter(s => tipoSapore(s.tipo).id === t.id)]).filter(([, l]) => l.length).map(([t, l]) =>
+      `<h2 class="gruppo">${t.emoji} ${esc(t.nome)}</h2><div class="galleria">${l.map(s => {
+        const n = Object.keys(s.abb || {}).length;
+        return `<button class="tessera" data-sap="${s.id}" style="background:${coloreTipo(t.id)}"><span class="t-emoji">${esc(emojiSapore(s))}</span><span class="t-nome">${esc(s.nome)}</span><span class="t-n">${n ? n + " abbinament" + (n === 1 ? "o" : "i") : "nessun abbinamento"}</span></button>`;
+      }).join("")}</div>`).join("");
+    el.querySelectorAll("[data-sap]").forEach(b => b.onclick = () => vediSapore(b.dataset.sap));
+  }
+  function menuSapori() {
+    apriScheda(`<h3>Abbinamenti</h3>
+      <div class="menu-voci">
+        <button type="button" class="menu-voce" id="msCopia"><b>🤖 Base con Claude</b><span class="small muted">Copia le istruzioni e incollale in una chat del Project: Claude prepara gli abbinamenti, un gruppo alla volta</span></button>
+        <button type="button" class="menu-voce" id="msImporta"><b>📥 Importa abbinamenti</b><span class="small muted">Incolla la risposta di Claude (#ABBINAMENTI) e controlla l'anteprima</span></button>
+        <button type="button" class="menu-voce" id="msTipi"><b>🗂 Tipi della galleria</b><span class="small muted">Rinomina, cambia emoji, aggiungi o togli i tipi</span></button>
+      </div>
+      <div class="azioni"><button class="btn" id="msChiudi">Chiudi</button></div>`, (s, chiudi) => {
+      $("#msChiudi", s).onclick = chiudi;
+      $("#msCopia", s).onclick = () => { chiudi(); copiaTestoClaude(testoSaporiPerClaude(), "Copiato: incollalo in una chat con Claude"); };
+      $("#msImporta", s).onclick = () => { chiudi(); setTimeout(importaSapori, 60); };
+      $("#msTipi", s).onclick = () => { chiudi(); setTimeout(gestisciTipiSapori, 60); };
+    });
+  }
+
+  /* scheda di un ingrediente: i suoi abbinamenti raggruppati per tipo */
+  function vediSapore(id) {
+    apriScheda(`<div id="spCorpo"></div>`, (s, chiudi) => {
+      const disegna = () => {
+        const x = sapori.find(y => y.id === id); if (!x) { chiudi(); return; }
+        const t = tipoSapore(x.tipo), lista = abbDi(x), al = alimentoDiSapore(x);
+        const ordine = ([a, va], [b, vb]) => (vb.pref ? 1 : 0) - (va.pref ? 1 : 0) || (va.piace === "no" ? 1 : 0) - (vb.piace === "no" ? 1 : 0) || a.nome.localeCompare(b.nome, "it");
+        const gruppi = tipiSapori().map(tt => [tt, lista.filter(([y]) => tipoSapore(y.tipo).id === tt.id).sort(ordine)]).filter(([, l]) => l.length);
+        $("#spCorpo", s).innerHTML = `
+          <div class="sap-testa" style="background:${coloreTipo(t.id)}"><span class="t-emoji">${esc(emojiSapore(x))}</span><div class="sap-titolo"><h3>${esc(x.nome)}</h3><span class="small">${t.emoji} ${esc(t.nome)} · ${lista.length} ${lista.length === 1 ? "abbinamento" : "abbinamenti"}</span></div><button type="button" class="btn piccolo" id="spMod">Modifica</button></div>
+          ${al ? `<p class="small muted" style="margin:8px 4px 0">Nel catalogo: ${esc(al.nome)} · ${fmtN(al.kcal)} kcal per 100 g</p>` : ""}
+          ${gruppi.length ? gruppi.map(([tt, l]) => `<p class="sotto-gruppo">${tt.emoji} ${esc(tt.nome)}</p><div class="abb-chips">${l.map(([y, v]) =>
+            `<button type="button" class="abb-chip${v.pref ? " pref" : ""}${v.piace === "no" ? " no" : ""}" data-abb="${y.id}">${esc(emojiSapore(y))} ${esc(y.nome)}${v.pref ? " ❤️" : ""}${v.piace && v.piace !== "no" ? ` <span class="chi">${v.piace === "GF" ? "G F" : v.piace}</span>` : ""}${v.nota ? " ✎" : ""}</button>`).join("")}</div>`).join("")
+            : `<p class="muted small" style="margin:12px 4px">Ancora nessun abbinamento.</p>`}
+          <p class="muted small" style="margin:10px 4px 0">❤️ preferito · G/F a chi piace · barrato = non ci piace · ✎ con nota. Tocca un abbinamento per segnarlo o per aprirlo.</p>
+          <div class="azioni"><button class="btn" id="spChiudi">Chiudi</button><button class="btn primario" id="spAgg">+ Abbinamento</button></div>`;
+        $("#spChiudi", s).onclick = chiudi;
+        $("#spMod", s).onclick = () => formSapore(x, { poi: disegna });
+        $("#spAgg", s).onclick = () => aggiungiAbbinamento(x, disegna);
+        s.querySelectorAll("[data-abb]").forEach(b => b.onclick = () => vediAbbinamento(x.id, b.dataset.abb, disegna, altro => { chiudi(); setTimeout(() => vediSapore(altro), 60); }));
+      };
+      disegna();
+    });
+  }
+  async function scriviAbbinamento(idA, idB, valore) {   // valore null = togli
+    for (const [da, a] of [[idA, idB], [idB, idA]]) {
+      const x = sapori.find(y => y.id === da); if (!x) continue;
+      const abb = Object.assign({}, x.abb || {});
+      if (valore) abb[a] = valore; else delete abb[a];
+      await store.collection("sapori").doc(da).update({ abb });
+      x.abb = abb;
+    }
+  }
+  function vediAbbinamento(idA, idB, poi, apri) {
+    const x = sapori.find(y => y.id === idA), y = sapori.find(z => z.id === idB); if (!x || !y) return;
+    const v = Object.assign({ pref: false, piace: null, nota: "" }, (x.abb || {})[idB] || {});
+    let piace = v.piace || "";
+    apriScheda(`<h3>${esc(emojiSapore(x))} ${esc(x.nome)} + ${esc(emojiSapore(y))} ${esc(y.nome)}</h3>
+      <label class="spunta"><input type="checkbox" id="vaPref" ${v.pref ? "checked" : ""}> ❤️ Preferito</label>
+      <div class="campo"><span>A chi piace</span><div class="scelta" id="vaPiace"><button type="button" data-v="G">Giada</button><button type="button" data-v="F">Francesco</button><button type="button" data-v="GF">Tutti e due</button><button type="button" data-v="no">Non ci piace</button><button type="button" data-v="">Non segnato</button></div></div>
+      <label class="campo"><span>Nota</span><textarea id="vaNota" rows="2" placeholder="es. tostare prima le noci, poca perché è forte">${esc(v.nota || "")}</textarea></label>
+      <button type="button" class="btn" id="vaApri" style="width:100%;margin-top:4px">Apri ${esc(y.nome)} →</button>
+      <div class="azioni"><button class="btn pericolo" id="vaTogli">Togli abbinamento</button><button class="btn primario" id="vaOk">Salva</button></div>`, (s, chiudi) => {
+      scelta($("#vaPiace", s), piace, val => { piace = val; });
+      $("#vaApri", s).onclick = () => { chiudi(); apri(y.id); };
+      $("#vaTogli", s).onclick = async () => {
+        if (!confirm(`Togliere l'abbinamento ${x.nome} + ${y.nome}?`)) return;
+        try { await scriviAbbinamento(x.id, y.id, null); chiudi(); poi(); } catch (e) { errore(e); }
+      };
+      $("#vaOk", s).onclick = async () => {
+        try { await scriviAbbinamento(x.id, y.id, { pref: $("#vaPref", s).checked, piace: piace || null, nota: $("#vaNota", s).value.trim() }); chiudi(); poi(); } catch (e) { errore(e); }
+      };
+    });
+  }
+  function aggiungiAbbinamento(x, poi) {
+    apriScheda(`<h3>Abbina a ${esc(x.nome)}</h3>
+      <input class="cerca" id="aaCerca" type="search" placeholder="Cerca o scrivi un ingrediente…" autocomplete="off" style="background:#F1EBDF">
+      <div id="aaLista"></div>`, (s, chiudi) => {
+      const disegna = () => {
+        const q = $("#aaCerca", s).value.trim(), nq = normNome(q);
+        const gia = new Set(Object.keys(x.abb || {}).concat(x.id));
+        const l = sapori.filter(y => !gia.has(y.id) && (!nq || normNome(y.nome).includes(nq))).sort((a, b) => a.nome.localeCompare(b.nome, "it")).slice(0, 40);
+        const esiste = q && sapori.some(y => normNome(y.nome) === nq);
+        $("#aaLista", s).innerHTML = (q && !esiste ? `<button type="button" class="menu-voce" id="aaNuovo" style="margin:8px 0"><b>+ Nuovo ingrediente: “${esc(q)}”</b><span class="small muted">Lo aggiungo alla galleria e lo abbino</span></button>` : "") +
+          (l.length ? `<div class="lista">${l.map(y => `<div class="riga"><button class="apri" data-aa="${y.id}"><div class="nome">${esc(emojiSapore(y))} ${esc(y.nome)}</div><div class="sotto"><span>${esc(tipoSapore(y.tipo).nome)}</span></div></button></div>`).join("")}</div>` : (q ? "" : `<p class="muted small">Scrivi il nome di un ingrediente.</p>`));
+        s.querySelectorAll("[data-aa]").forEach(b => b.onclick = async () => { try { await scriviAbbinamento(x.id, b.dataset.aa, { pref: false, piace: null, nota: "" }); chiudi(); poi(); toast("Abbinamento aggiunto"); } catch (e) { errore(e); } });
+        const n = $("#aaNuovo", s);
+        if (n) n.onclick = () => formSapore(null, { nome: q, onSalvato: async nuovo => { try { await scriviAbbinamento(x.id, nuovo.id, { pref: false, piace: null, nota: "" }); chiudi(); poi(); toast("Abbinamento aggiunto"); } catch (e) { errore(e); } } });
+      };
+      $("#aaCerca", s).oninput = disegna;
+      disegna();
+      setTimeout(() => $("#aaCerca", s).focus(), 60);
+    });
+  }
+  function formSapore(x, opz = {}) {
+    const nuovo = !x;
+    const d = Object.assign({ nome: opz.nome || "", tipo: filtroTipoS || "verdure", emoji: "" }, x || {});
+    let tipo = tipoSapore(d.tipo).id;
+    apriScheda(`<h3>${nuovo ? "Nuovo ingrediente" : "Modifica ingrediente"}</h3>
+      <label class="campo"><span>Nome</span><input id="sfNome" value="${esc(d.nome)}" placeholder="es. Zucca" autocomplete="off"></label>
+      <label class="campo"><span>Emoji (facoltativa: se vuota uso quella del tipo)</span><input id="sfEmoji" value="${esc(d.emoji || "")}" placeholder="${esc(tipoSapore(tipo).emoji)}" autocomplete="off" style="max-width:120px;font-size:1.3rem"></label>
+      <div class="campo"><span>Tipo</span><div class="scelta" id="sfTipo">${tipiSapori().map(t => `<button type="button" data-v="${t.id}">${t.emoji} ${esc(t.nome)}</button>`).join("")}</div></div>
+      <div class="azioni">${nuovo ? `<button class="btn" id="sfAnnulla">Annulla</button>` : `<button class="btn pericolo" id="sfElimina">Elimina</button>`}<button class="btn primario" id="sfOk">Salva</button></div>`, (s, chiudi) => {
+      scelta($("#sfTipo", s), tipo, v => { tipo = v; $("#sfEmoji", s).placeholder = tipoSapore(v).emoji; });
+      if (nuovo) { $("#sfAnnulla", s).onclick = chiudi; setTimeout(() => $("#sfNome", s).focus(), 50); }
+      else $("#sfElimina", s).onclick = async () => {
+        if (!confirm(`Eliminare "${x.nome}" e i suoi abbinamenti?`)) return;
+        try { for (const id of Object.keys(x.abb || {})) await scriviAbbinamento(x.id, id, null); await store.collection("sapori").doc(x.id).delete(); chiudi(); document.querySelectorAll(".velo").forEach(v => v.remove()); aggiornaVista(); toast("Eliminato"); } catch (e) { errore(e); }
+      };
+      $("#sfOk", s).onclick = async () => {
+        const nome = $("#sfNome", s).value.trim(); if (!nome) return toast("Scrivi il nome");
+        const doppio = sapori.find(y => normNome(y.nome) === normNome(nome) && (!x || y.id !== x.id));
+        if (doppio) return toast(`C'è già: ${doppio.nome}`);
+        const dati = { nome, tipo, emoji: $("#sfEmoji", s).value.trim() || null };
+        try {
+          if (nuovo) { const ref = await store.collection("sapori").add(Object.assign({ abb: {}, creato: new Date().toISOString() }, dati)); const n = Object.assign({ id: ref.id, abb: {} }, dati); if (!sapori.some(y => y.id === n.id)) sapori.push(n); chiudi(); if (opz.onSalvato) opz.onSalvato(n); }
+          else { await store.collection("sapori").doc(x.id).update(dati); Object.assign(x, dati); chiudi(); if (opz.poi) opz.poi(); }
+        } catch (e) { errore(e); }
+      };
+    });
+  }
+  function gestisciTipiSapori() {
+    let tipi = tipiSapori().map(t => Object.assign({}, t));
+    apriScheda(`<h3>Tipi della galleria</h3><p class="muted small" style="margin:-6px 0 8px">Togliendo un tipo, i suoi ingredienti passano in "Altro".</p><div id="gtLista"></div>
+      <button type="button" class="btn" id="gtNuovo" style="width:100%;margin-top:6px">+ Nuovo tipo</button>
+      <div class="azioni"><button class="btn" id="gtAnnulla">Annulla</button><button class="btn primario" id="gtOk">Salva</button></div>`, (s, chiudi) => {
+      const disegna = () => {
+        $("#gtLista", s).innerHTML = tipi.map((t, i) => `<div class="tipo-riga"><input data-gte="${i}" value="${esc(t.emoji)}" aria-label="Emoji"><input data-gtn="${i}" value="${esc(t.nome)}" aria-label="Nome">${t.id === "altro" ? `<span style="width:38px"></span>` : `<button type="button" class="btn piccolo" data-gtx="${i}" aria-label="Togli ${esc(t.nome)}">✕</button>`}</div>`).join("");
+        s.querySelectorAll("[data-gte]").forEach(e => e.oninput = () => { tipi[Number(e.dataset.gte)].emoji = e.value.trim(); });
+        s.querySelectorAll("[data-gtn]").forEach(e => e.oninput = () => { tipi[Number(e.dataset.gtn)].nome = e.value; });
+        s.querySelectorAll("[data-gtx]").forEach(b => b.onclick = () => { tipi.splice(Number(b.dataset.gtx), 1); disegna(); });
+      };
+      disegna();
+      $("#gtNuovo", s).onclick = () => { tipi.splice(Math.max(0, tipi.findIndex(t => t.id === "altro")), 0, { id: "t" + Date.now().toString(36), nome: "Nuovo tipo", emoji: "🍽️" }); disegna(); };
+      $("#gtAnnulla", s).onclick = chiudi;
+      $("#gtOk", s).onclick = async () => {
+        tipi = tipi.map(t => Object.assign(t, { nome: (t.nome || "").trim() || "Senza nome", emoji: t.emoji || "🍽️" }));
+        if (!tipi.some(t => t.id === "altro")) tipi.push({ id: "altro", nome: "Altro", emoji: "✨" });
+        try {
+          const ids = new Set(tipi.map(t => t.id));
+          for (const x of sapori.filter(y => !ids.has(y.tipo))) await store.collection("sapori").doc(x.id).update({ tipo: "altro" });
+          await salvaTipiSapori(tipi); configSapori = Object.assign({}, configSapori, { tipi });
+          chiudi(); toast("Tipi salvati");
+        } catch (e) { errore(e); }
+      };
+    });
+  }
+
+  /* --- base da Claude --- */
+  function testoSaporiPerClaude() {
+    const tipi = tipiSapori();
+    const gia = tipi.map(t => [t, sapori.filter(s => tipoSapore(s.tipo).id === t.id).map(s => s.nome).sort((a, b) => a.localeCompare(b, "it"))]).filter(([, l]) => l.length);
+    const usati = alimenti.map(a => a.nome).sort((a, b) => a.localeCompare(b, "it"));
+    const no = [], pref = [];
+    sapori.forEach(x => abbDi(x).forEach(([y, v]) => { if (x.nome.localeCompare(y.nome, "it") < 0) { if (v.piace === "no") no.push(`${x.nome} + ${y.nome}`); if (v.pref) pref.push(`${x.nome} + ${y.nome}`); } }));
+    return `APP PASTI · abbinamenti per Claude (${new Date().toLocaleDateString("it-IT")})
+
+Aiutami a costruire un vocabolario di abbinamenti tra ingredienti (sapori che stanno bene insieme), da importare nella mia app. Prima chiedimi da quale tipo o da quali ingredienti partire, poi prepara un blocco alla volta (al massimo 10 ingredienti principali per blocco).
+Per ogni ingrediente principale dammi TANTI abbinamenti (15–20), di tipi diversi: spezie, erbe, latticini, verdure, frutta, carne, pesce, frutta secca, condimenti…
+
+#ABBINAMENTI
+= Zucca | Verdure | 🎃
+salvia (Erbe aromatiche); rosmarino (Erbe aromatiche); noce moscata (Spezie); amaretti (Dolci); ricotta (Latticini e formaggi); gorgonzola (Latticini e formaggi); noci (Frutta secca e semi); ceci (Legumi); …
+= Ceci | Legumi | 🫘
+rosmarino; cumino (Spezie); limone (Frutta); …
+#FINE
+
+Regole:
+- Una riga "= nome | tipo | emoji" per ogni ingrediente principale; sotto, i suoi abbinamenti separati da ";".
+- Dopo ogni abbinamento scrivi il tipo tra parentesi, tranne quando l'ingrediente ha già la sua riga "=" o è già nella galleria qui sotto.
+- Nomi semplici e al singolare quando ha senso, senza marca (salvia, non "foglie di salvia fresca").
+- Tipi possibili: ${tipi.map(t => t.nome).join(", ")}.
+- Gli abbinamenti valgono nei due sensi: non serve ripeterli.
+- Usa i nomi esatti degli ingredienti già nella galleria o nel nostro catalogo.
+${no.length ? `- NON proporre questi abbinamenti, non ci piacciono: ${no.join("; ")}.\n` : ""}${pref.length ? `- I nostri preferiti (per capire i gusti): ${pref.join("; ")}.\n` : ""}
+GIÀ NELLA GALLERIA:
+${gia.length ? gia.map(([t, l]) => `${t.nome}: ${l.join("; ")}`).join("\n") : "(ancora vuota)"}
+
+INGREDIENTI CHE USIAMO (catalogo dell'app):
+${usati.length ? usati.join("; ") : "(nessuno)"}`;
+  }
+  function leggiSaporiClaude(testo) {
+    const t = String(testo || "").replace(/\r/g, "").replace(/[*`_]/g, "");
+    const blocchi = /#\s*ABBINAMENTI/i.test(t) ? t.split(/#\s*ABBINAMENTI/i).slice(1).map(b => b.split(/#\s*FINE/i)[0]) : [t];
+    const ingr = new Map(), coppie = new Map();
+    const metti = (nome, tipo, emoji, principale) => {
+      nome = String(nome || "").trim().replace(/[.;,]+$/, ""); if (!nome) return null;
+      const k = normNome(nome); if (!k) return null;
+      const e = ingr.get(k);
+      if (e) { if (tipo && (!e.tipo || principale)) e.tipo = tipo; if (emoji && !e.emoji) e.emoji = emoji; if (principale) e.principale = true; return k; }
+      ingr.set(k, { nome: nome.charAt(0).toUpperCase() + nome.slice(1), tipo: tipo || null, emoji: emoji || null, principale: !!principale });
+      return k;
+    };
+    blocchi.forEach(b => {
+      let corrente = null;
+      b.split("\n").forEach(riga => {
+        const r = riga.trim().replace(/^[-•–]\s*/, ""); if (!r) return;
+        const m = r.match(/^=\s*(.+)$/);
+        if (m) { const c = m[1].split("|").map(x => x.trim()); corrente = metti(c[0], tipoDaTesto(c[1]), c[2] || null, true); return; }
+        if (!corrente) return;
+        r.split(/;|,(?![^(]*\))/).forEach(pezzo => {
+          const p = pezzo.trim().replace(/…|\.\.\./g, "").trim(); if (!p) return;
+          const mm = p.match(/^(.+?)\s*(?:\(([^)]*)\))?$/); if (!mm) return;
+          const k = metti(mm[1], mm[2] ? tipoDaTesto(mm[2]) : null, null, false);
+          if (k && k !== corrente) coppie.set([corrente, k].sort().join("|"), [corrente, k]);
+        });
+      });
+    });
+    return { ingr, coppie: [...coppie.values()] };
+  }
+  function importaSapori() {
+    apriScheda(`<h3>Importa abbinamenti</h3>
+      <p class="muted small" style="margin:-6px 0 8px">1. "Copia istruzioni per Claude" e incollale in una chat del Project. 2. Incolla qui la risposta (anche più blocchi #ABBINAMENTI insieme).</p>
+      <textarea id="isTesto" rows="10" placeholder="#ABBINAMENTI&#10;= Zucca | Verdure | 🎃&#10;salvia (Erbe aromatiche); …&#10;#FINE"></textarea>
+      <p class="muted small" id="isMsg" style="margin:6px 2px 0"></p>
+      <div class="azioni"><button class="btn" id="isCopia">Copia istruzioni per Claude</button><button class="btn primario" id="isLeggi">Leggi</button></div>`, (s, chiudi) => {
+      $("#isCopia", s).onclick = () => copiaTestoClaude(testoSaporiPerClaude(), "Copiato: incollalo in una chat con Claude");
+      $("#isLeggi", s).onclick = () => {
+        const l = leggiSaporiClaude($("#isTesto", s).value);
+        if (!l.coppie.length) { $("#isMsg", s).textContent = "Non trovo abbinamenti: servono righe “= ingrediente | tipo | emoji” seguite dagli abbinamenti separati da “;”."; return; }
+        chiudi(); setTimeout(() => anteprimaSapori(l), 60);
+      };
+    });
+  }
+  function anteprimaSapori(l) {
+    const via = new Set();
+    const voci = [...l.ingr.entries()].map(([k, v]) => {
+      const es = sapori.find(s => normNome(s.nome) === k) || null;
+      return Object.assign({ k, es, tipoFin: es ? tipoSapore(es.tipo).id : (v.tipo || "altro") }, v);
+    });
+    const conta = () => {
+      const ok = l.coppie.filter(([a, b]) => !via.has(a) && !via.has(b));
+      const nuove = ok.filter(([a, b]) => { const x = voci.find(v => v.k === a).es, y = voci.find(v => v.k === b).es; return !(x && y && (x.abb || {})[y.id]); });
+      return { ok, nuove };
+    };
+    apriScheda(`<h3>Anteprima abbinamenti</h3><p class="small" id="asRiass" style="margin:-4px 4px 8px"></p>
+      <p class="muted small" style="margin:0 4px 8px">Ingredienti principali in grassetto. Tocca ✕ per lasciare fuori un ingrediente nuovo (e i suoi abbinamenti). Quelli già nella galleria tengono le loro note e i preferiti.</p>
+      <div id="asLista"></div>
+      <div class="azioni"><button class="btn" id="asAnnulla">Annulla</button><button class="btn primario" id="asOk">Importa</button></div>`, (s, chiudi) => {
+      const disegna = () => {
+        const { nuove } = conta(), nNuovi = voci.filter(v => !v.es && !via.has(v.k)).length;
+        $("#asRiass", s).innerHTML = `<b>${nNuovi}</b> ingredienti nuovi · <b>${voci.filter(v => v.es).length}</b> già nella galleria · <b>${nuove.length}</b> abbinamenti nuovi`;
+        $("#asOk", s).textContent = "Importa";
+        $("#asLista", s).innerHTML = tipiSapori().map(t => [t, voci.filter(v => v.tipoFin === t.id)]).filter(([, x]) => x.length).map(([t, x]) =>
+          `<p class="sotto-gruppo">${t.emoji} ${esc(t.nome)}</p><div class="abb-chips">${x.sort((a, b) => (b.principale ? 1 : 0) - (a.principale ? 1 : 0) || a.nome.localeCompare(b.nome, "it")).map(v => {
+            const n = l.coppie.filter(c => c.includes(v.k)).length;
+            return `<span class="abb-chip${via.has(v.k) ? " no" : ""}${v.es ? " gia" : ""}">${esc(v.emoji || (v.es && v.es.emoji) || t.emoji)} ${v.principale ? `<b>${esc(v.nome)}</b>` : esc(v.nome)} <span class="chi">${n}</span>${v.es ? ` <span class="chi">già</span>` : `<button type="button" class="x" data-asv="${esc(v.k)}" aria-label="${via.has(v.k) ? "Rimetti" : "Lascia fuori"} ${esc(v.nome)}">${via.has(v.k) ? "↺" : "✕"}</button>`}</span>`;
+          }).join("")}</div>`).join("");
+        s.querySelectorAll("[data-asv]").forEach(b => b.onclick = () => { const k = b.dataset.asv; if (via.has(k)) via.delete(k); else via.add(k); disegna(); });
+      };
+      disegna();
+      $("#asAnnulla", s).onclick = chiudi;
+      $("#asOk", s).onclick = async () => {
+        const { ok } = conta();
+        if (!ok.length) return toast("Nessun abbinamento da importare");
+        const btn = $("#asOk", s); btn.disabled = true;
+        try {
+          /* id per gli ingredienti nuovi, poi una sola scrittura per ingrediente con tutta la sua lista */
+          const ora = new Date().toISOString(), idDi = {}, mappe = {};
+          voci.forEach((v, i) => { if (via.has(v.k)) return; idDi[v.k] = v.es ? v.es.id : "s" + Date.now().toString(36) + i.toString(36) + Math.random().toString(36).slice(2, 6); mappe[v.k] = Object.assign({}, v.es ? v.es.abb || {} : {}); });
+          ok.forEach(([a, b]) => { if (!mappe[a][idDi[b]]) mappe[a][idDi[b]] = { pref: false, piace: null, nota: "" }; if (!mappe[b][idDi[a]]) mappe[b][idDi[a]] = { pref: false, piace: null, nota: "" }; });
+          const lavori = voci.filter(v => !via.has(v.k) && (!v.es || Object.keys(mappe[v.k]).length !== Object.keys(v.es.abb || {}).length));
+          for (let i = 0; i < lavori.length; i += 10) {
+            btn.textContent = `Importo… ${Math.min(i + 10, lavori.length)} di ${lavori.length}`;
+            await Promise.all(lavori.slice(i, i + 10).map(v => v.es
+              ? store.collection("sapori").doc(v.es.id).update({ abb: mappe[v.k] })
+              : store.collection("sapori").doc(idDi[v.k]).set({ nome: v.nome, tipo: v.tipoFin, emoji: v.emoji || null, abb: mappe[v.k], creato: ora })));
+          }
+          chiudi(); toast(`Importati ${ok.length} abbinamenti`);
+        } catch (e) { btn.disabled = false; btn.textContent = "Importa"; errore(e); }
+      };
+    });
+  }
+
   /* ---------- IMPOSTAZIONI ---------- */
   async function impostazioni() {
     let info = { nome: "", codice: "" };
@@ -3299,7 +3869,7 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
   async function esporta() {
     try {
       const out = { app: "app-pasti", versione: VERSIONE_APP, esportato: new Date().toISOString(), dati: {} };
-      for (const c of ["pasti", "prodotti", "alimenti", "spesa_extra", "preparazioni", "infornate", "offerte", "movimenti", "promemoria", "ricette", "config"]) {
+      for (const c of ["pasti", "prodotti", "alimenti", "spesa_extra", "preparazioni", "infornate", "offerte", "movimenti", "promemoria", "ricette", "sapori", "config"]) {
         const r = await store.collection(c).get();
         out.dati[c] = r.docs.map(d => Object.assign({ id: d.id }, d.data()));
       }
@@ -3408,13 +3978,14 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
     store = window.APStore.creaStore(sb, casa);
     $("#tabs").hidden = false; $("#btnImpostazioni").hidden = false;
     store.collection("prodotti").onSnapshot(r => { prodotti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); caricatiProdotti = true; migraConfezioni(); aggiornaVista(); }, errore);
-    store.collection("config").onSnapshot(r => { config = {}; routine = {}; configStime = null; configObiettivi = null; configPersone = null; r.docs.forEach(d => { if (d.id === "persone") configPersone = d.data(); if (d.id === "porzioni") config = d.data(); if (d.id === "stime") configStime = d.data(); if (d.id === "obiettivi") configObiettivi = d.data(); if (d.id === "routine") routine = d.data(); if (d.id === "ricette") configRicette = d.data(); if (d.id === "migrazioni") configMigrazioni = d.data(); if (d.id === "piano") configPiano = d.data(); }); caricataConfig = true; migraUova(); migraConfezioni(); aggiornaVista(); }, errore);
+    store.collection("config").onSnapshot(r => { config = {}; routine = {}; configStime = null; configObiettivi = null; configPersone = null; r.docs.forEach(d => { if (d.id === "persone") configPersone = d.data(); if (d.id === "porzioni") config = d.data(); if (d.id === "stime") configStime = d.data(); if (d.id === "obiettivi") configObiettivi = d.data(); if (d.id === "routine") routine = d.data(); if (d.id === "ricette") configRicette = d.data(); if (d.id === "migrazioni") configMigrazioni = d.data(); if (d.id === "piano") configPiano = d.data(); if (d.id === "sapori") configSapori = d.data(); }); caricataConfig = true; migraUova(); migraConfezioni(); aggiornaVista(); }, errore);
     store.collection("ricette").onSnapshot(r => { ricette = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("varianti").onSnapshot(r => { varianti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("promemoria").onSnapshot(r => { prom = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("pasti").onSnapshot(r => { pasti = {}; r.docs.forEach(d => pasti[d.id] = d.data()); aggiornaVista(); }, errore);
     store.collection("alimenti").onSnapshot(r => { alimenti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); caricatiAlimenti = true; migraUova(); aggiornaVista(); }, errore);
     store.collection("movimenti").onSnapshot(r => { movimenti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
+    store.collection("sapori").onSnapshot(r => { sapori = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("offerte").onSnapshot(r => { offerte = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("infornate").onSnapshot(r => { infornate = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("preparazioni").onSnapshot(r => { prep = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
@@ -3426,8 +3997,9 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
 
   /* Aggiorna senza perdere il testo che stai scrivendo nella ricerca */
   function aggiornaVista() {
-    if (document.querySelector(".velo")) { if (vista === "dispensa") renderElencoSicuro(); else if (vista === "ricette" && vistaRic === "ingredienti" && $("#elencoIngr")) renderAlimenti($("#elencoIngr"), cercaIngr); return; }
+    if (document.querySelector(".velo")) { if (vista === "dispensa") renderElencoSicuro(); else if (vista === "ricette" && vistaRic === "ingredienti" && $("#elencoIngr")) renderAlimenti($("#elencoIngr"), cercaIngr); else if (vista === "abbinamenti" && $("#galleria")) { renderChipsSapori(); renderGalleria(); } return; }
     if (vista === "ricette" && vistaRic === "ingredienti" && $("#elencoIngr")) { renderAlimenti($("#elencoIngr"), cercaIngr); return; }
+    if (vista === "abbinamenti" && $("#galleria")) { renderChipsSapori(); renderGalleria(); return; }
     if (vista === "dispensa" && $("#elenco")) {
       const chips = $("#chips");
       if (chips) { renderChipsConteggi(); renderElenco(); return; }
@@ -3466,7 +4038,7 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
     sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
     sb.auth.onAuthStateChange(ev => { if (ev === "PASSWORD_RECOVERY") chiediNuovaPassword(); });
     document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => vai(b.dataset.view));
-    $("#fab").onclick = () => vista === "promemoria" ? formPromemoria(null) : vista === "ricette" ? (vistaRic === "ingredienti" ? formAlimento(null, cercaIngr.trim()) : formRicetta(null)) : filtroLuogo === "casa" ? formPrep(null) : formProdotto(null);
+    $("#fab").onclick = () => vista === "abbinamenti" ? formSapore(null, { onSalvato: n => vediSapore(n.id) }) : vista === "promemoria" ? formPromemoria(null) : vista === "ricette" ? (vistaRic === "ingredienti" ? formAlimento(null, cercaIngr.trim()) : formRicetta(null)) : filtroLuogo === "casa" ? formPrep(null) : formProdotto(null);
     $("#btnImpostazioni").onclick = impostazioni;
     avvia().catch(errore);
   }

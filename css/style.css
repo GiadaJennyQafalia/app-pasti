@@ -453,3 +453,41 @@ details.sezione > .lista, details.sezione > p + .lista { margin-top: 6px; }
 .scelta.piccola button { min-width: 0; padding: 7px 4px; font-size: .82rem; }
 .scelta.piccola button[data-v="0"] { flex: 0 0 38px; }
 .tab-ric { margin: 0 0 10px; }
+
+/* v0.27.0 — menu Altro e carico della dispensa */
+.cerca-altro { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
+.cerca-altro .cerca { margin: 0; }
+.cerca-altro + #elenco { margin-top: 10px; }
+.menu-voci { display: flex; flex-direction: column; gap: 8px; }
+.menu-voce { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; border: 1px solid var(--line); background: var(--bg); border-radius: 14px; padding: 12px 14px; font: inherit; }
+.ad-conf { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; margin: 3px 0; }
+.ad-conf .vasetto { width: 10px; height: 16px; }
+.spunta.piccola { font-size: .85rem; gap: 6px; margin-top: 4px; }
+.spunta.piccola input { width: 18px; height: 18px; }
+
+/* v0.28.0 — abbinamenti */
+.tabs { grid-template-columns: repeat(6, 1fr); }
+.tabs button { font-size: .56rem; letter-spacing: -.02em; }
+.tabs svg { width: 22px; height: 22px; }
+.galleria { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tessera { border: 0; border-radius: 18px; padding: 12px 6px 10px; display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 104px; color: var(--scuro); font: inherit; }
+.t-emoji { font-size: 2rem; line-height: 1.1; }
+.t-nome { font-weight: 700; font-size: .86rem; text-align: center; line-height: 1.15; overflow-wrap: anywhere; }
+.t-n { font-size: .68rem; color: #6d675c; }
+.sap-testa { display: flex; align-items: center; gap: 12px; border-radius: 18px; padding: 12px 14px; }
+.sap-testa .t-emoji { font-size: 2.4rem; }
+.sap-titolo { flex: 1; min-width: 0; }
+.sap-titolo h3 { margin: 0; }
+.abb-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.abb-chip { border: 1px solid var(--line); background: var(--bg); border-radius: 999px; padding: 6px 11px; font: inherit; font-size: .88rem; display: inline-flex; align-items: center; gap: 4px; color: var(--scuro); }
+.abb-chip.pref { border-color: var(--terra); background: #FBEDE4; font-weight: 600; }
+.abb-chip.no { text-decoration: line-through; opacity: .5; }
+.abb-chip.gia { background: #E6ECDF; }
+.abb-chip .chi { font-size: .68rem; font-weight: 700; color: var(--oliva); background: #E6ECDF; border-radius: 999px; padding: 0 5px; text-decoration: none; }
+.abb-chip .x { border: 0; background: none; padding: 0 0 0 2px; font-size: .85rem; color: var(--warn); }
+.tipo-riga { display: grid; grid-template-columns: 54px 1fr auto; gap: 6px; align-items: center; margin-bottom: 6px; }
+.tipo-riga input { border: 1px solid var(--line); border-radius: 10px; padding: 8px; font: inherit; width: 100%; background: var(--bg); }
+.tipo-riga input[data-gte] { text-align: center; font-size: 1.2rem; }
+.tabs { padding: 0 4px; }
+.tabs button { padding: 0; font-size: .58rem; letter-spacing: -.02em; }
+.tabs button[aria-current="page"] { margin: 6px 1px; }
