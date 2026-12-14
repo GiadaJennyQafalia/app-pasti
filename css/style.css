@@ -491,3 +491,43 @@ details.sezione > .lista, details.sezione > p + .lista { margin-top: 6px; }
 .tabs { padding: 0 4px; }
 .tabs button { padding: 0; font-size: .58rem; letter-spacing: -.02em; }
 .tabs button[aria-current="page"] { margin: 6px 1px; }
+
+/* v0.29.0 — giro del sabato */
+.giro-testa { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.giro-testa h3 { margin: 0; }
+.giro-barra { height: 6px; border-radius: 999px; background: #ECE5D7; overflow: hidden; margin: 8px 0 4px; }
+.giro-barra i { display: block; height: 100%; background: var(--oliva); border-radius: 999px; }
+.giro-vasi { flex-wrap: wrap; justify-content: flex-end; max-width: 58%; }
+.spesa-btn { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg); margin-left: 4px; font-size: .95rem; opacity: .55; }
+.spesa-btn.on { background: #FBEDE4; border-color: var(--terra); opacity: 1; }
+.giro-azioni { position: sticky; bottom: -1px; background: inherit; padding-top: 8px; }
+
+/* v0.30.0 — stato e prove delle ricette */
+.tag.stato { background: #F1EBDF; color: var(--scuro); }
+.tag.stato-provare { background: #FBEDE4; color: var(--warn); }
+.tag.stato-rifare { background: #E6ECDF; color: var(--oliva); }
+.tag.stato-scartata { background: #eee; color: #777; }
+.prove { display: flex; flex-direction: column; gap: 8px; }
+.prova { background: #F6F1E8; border-radius: 14px; padding: 10px 12px; }
+.prova p { margin: 4px 0 0; white-space: pre-wrap; }
+.avviso-txt { color: var(--warn); }
+
+/* v0.31.0 — confronto della ricetta con l'obiettivo del pasto */
+#rMacro { position: sticky; bottom: 0; z-index: 2; box-shadow: 0 -6px 14px rgba(46, 42, 36, .08); }
+.obp-testa { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: .8rem; font-weight: 600; margin-bottom: 4px; }
+.scelta.mini { flex-wrap: nowrap; gap: 4px; }
+.scelta.mini button { min-width: 0; padding: 4px 10px; font-size: .78rem; border-radius: 999px; }
+.obp-tab { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.obp-tab th { font-size: .74rem; text-align: left; padding: 2px 4px 2px 0; white-space: nowrap; }
+.obp-tab tr > th:first-child { width: 34px; }
+.obp-tab td { padding: 2px 4px; }
+.obp-tab .pal { width: 16px; height: 16px; font-size: .6rem; }
+.mb-et { font-size: .72rem; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mb-et small { color: var(--muted); }
+.mb-tr { position: relative; height: 7px; background: #fff; border-radius: 999px; overflow: hidden; margin-top: 1px; }
+.mb-tr i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; }
+.mb-tr .st-verde { background: var(--oliva); }
+.mb-tr .st-giallo { background: #D9A441; }
+.mb-tr .st-rosso { background: var(--warn); }
+.mb-ob { position: absolute; top: 0; bottom: 0; border-left: 2px solid var(--scuro); border-right: 2px solid var(--scuro); background: rgba(46, 42, 36, .1); }
+.obp-nota { margin: 4px 0 0; font-size: .72rem; }
