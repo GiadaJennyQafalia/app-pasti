@@ -430,3 +430,26 @@ details.sezione > .lista, details.sezione > p + .lista { margin-top: 6px; }
 /* v0.25.0 · importa piano */
 .ab-riga.spento { opacity: .45; }
 .stima-spesa { background: var(--card); border-radius: 16px; padding: 10px 14px; margin-bottom: 10px; font-size: .92rem; }
+
+/* v0.26.0 — confezioni con vasetti */
+.vasi { display: flex; align-items: center; gap: 2px; flex: none; }
+.vaso-btn { border: 0; background: none; padding: 6px 3px; display: inline-flex; }
+.vaso-btn.spento { opacity: .5; }
+.vasetto { display: inline-block; width: 14px; height: 22px; border: 1.5px solid var(--oliva); border-radius: 3px 3px 4px 4px; position: relative; overflow: hidden; background: #fff; }
+.vasetto i { position: absolute; left: 0; right: 0; bottom: 0; background: var(--lime); }
+.vasetto.basso { border-color: var(--warn); }
+.vasetto.basso i { background: var(--terra); }
+.nconf { font-weight: 700; font-size: .85rem; color: var(--oliva); margin-right: 1px; }
+.piu-conf { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg); font-size: 1.1rem; line-height: 1; margin-left: 4px; color: var(--oliva); }
+.riga.finita .nome { color: #8a8378; }
+.tag.base { background: var(--rosa); color: var(--warn); }
+.scelta-liv { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.scelta-liv button { display: flex; flex-direction: column; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--bg); border-radius: 12px; padding: 12px 4px; font-size: .88rem; }
+.scelta-liv .vasetto { width: 20px; height: 30px; }
+.scelta-liv button[aria-pressed="true"] { border-color: var(--oliva); background: #E6ECDF; font-weight: 600; }
+.conf-riga { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
+.conf-n { font-weight: 700; color: var(--oliva); min-width: 12px; }
+.conf-riga .scelta { flex: 1; flex-wrap: nowrap; }
+.scelta.piccola button { min-width: 0; padding: 7px 4px; font-size: .82rem; }
+.scelta.piccola button[data-v="0"] { flex: 0 0 38px; }
+.tab-ric { margin: 0 0 10px; }
