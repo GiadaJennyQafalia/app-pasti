@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.33.0";
+  const VERSIONE_APP = "0.34.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -3770,7 +3770,7 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
   /* ---------- LISTA DELLA SPESA DAL PIANO (v0.33.0) ----------
      Somma gli ingredienti dei pasti della settimana (ricette con porzioni ed extra, colazione e snack),
      toglie la dispensa (vasetti × peso della confezione), divide: da comprare · forse ce l'hai · preparazioni · dai genitori.
-     Di sabato la settimana è quella che parte la domenica dopo. "A occhio" senza quantità. Prezzi solo dalle offerte. */
+     Di sabato la settimana è quella che parte la domenica dopo. "A occhio" senza quantità. Prezzi: offerte, poi ultimo prezzo degli scontrini (v0.34.0). */
   let settPianoOff = null, configListaPiano = null;
   const offsetListaPiano = () => settPianoOff !== null ? settPianoOff : (new Date().getDay() === 6 ? 1 : 0);
   const daGenitori = (id, al) => !!al && !al.prep && !/passata|pelati|polpa|surgel|scatola|sott.?olio|succo|confettur|marmellat/i.test(al.nome || "") && (["Frutta", "Verdure"].includes(al.gruppo) || /\b(miele|grana|parmigiano)\b/i.test(al.nome || ""));
@@ -3841,21 +3841,23 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
     const L = calcolaListaPiano();
     const etich = `${new Date(L.da + "T12:00:00").getDate()} – ${new Date(L.a + "T12:00:00").toLocaleDateString("it-IT", { day: "numeric", month: "short" })}`;
     const daMettere = L.compra.filter(r => !giaInSpesa(r.id, L.da));
-    let tot = 0, nPrezzi = 0;
-    L.compra.forEach(r => { const c = costoStimato(r, offertaPer(r.id)); if (c != null) { tot += c; nPrezzi++; } });
+    let tot = 0, nOff = 0, nSc = 0;
+    L.compra.forEach(r => { const c = costoRiga(r); if (c) { tot += c.c; if (c.da === "offerta") nOff++; else nSc++; } });
+    const nPrezzi = nOff + nSc;
+    const daDove = [nOff ? `${nOff} in offerta` : "", nSc ? `${nSc} dagli scontrini` : ""].filter(Boolean).join(", ");
     const btnSpesa = r => giaInSpesa(r.id, L.da) ? `<span class="tag ok-tag">✓ in Spesa</span>` : `<button type="button" class="btn piccolo" data-lpm="${esc(r.id)}">+ Spesa</button>`;
     const btnCasa = r => daGenitori(r.id, r.al) ? `<button type="button" class="btn piccolo casa-btn" data-lpg="${esc(r.id)}" title="Questa settimana arriva dai genitori">🏡</button>` : "";
-    const rigaC = r => { const o = offertaPer(r.id), conf = confPerRiga(r);
-      return `<div class="riga"><div class="info"><div class="nome" style="white-space:normal">${esc(r.nome)}</div><div class="sotto">${r.occhio ? `<span class="tag casa">a occhio</span>` : r.q ? `<span><b>${esc(r.q)}</b></span>` : ""}${conf ? `<span class="tag">${esc(conf)}</span>` : ""}${r.ce ? `<span class="muted">in casa: ${esc(r.ce)}</span>` : ""}${o ? `<span class="tag warn">in offerta ${esc(euro(o.prezzo))}${o.perKg ? "/kg" : ""}${scontoDi(o) ? " −" + scontoDi(o) + "%" : ""}</span>` : ""}</div></div><div class="lp-azioni">${btnCasa(r)}${btnSpesa(r)}</div></div>`; };
+    const rigaC = r => { const o = offertaPer(r.id), conf = confPerRiga(r), cs = !o && prezzi[r.id] ? costoRiga(r) : null;
+      return `<div class="riga"><div class="info"><div class="nome" style="white-space:normal">${esc(r.nome)}</div><div class="sotto">${r.occhio ? `<span class="tag casa">a occhio</span>` : r.q ? `<span><b>${esc(r.q)}</b></span>` : ""}${conf ? `<span class="tag">${esc(conf)}</span>` : ""}${r.ce ? `<span class="muted">in casa: ${esc(r.ce)}</span>` : ""}${o ? `<span class="tag warn">in offerta ${esc(euro(o.prezzo))}${o.perKg ? "/kg" : ""}${scontoDi(o) ? " −" + scontoDi(o) + "%" : ""}</span>` : ""}${cs ? `<span class="muted">~${esc(euro(cs.c))}</span>` : ""}</div></div><div class="lp-azioni">${btnCasa(r)}${btnSpesa(r)}</div></div>`; };
     const gruppi = ["Verdure", "Frutta"].concat(GRUPPI_ALIM.filter(g => !["Verdure", "Frutta"].includes(g))).map(gr => [gr, L.compra.filter(r => (r.al && GRUPPI_ALIM.includes(r.al.gruppo) ? r.al.gruppo : "Altro") === gr)]).filter(([, l]) => l.length);
     const corpo = !L.compra.length && !L.forse.length && !L.prep.length && !L.casa.length
       ? `<p class="muted small" style="margin:4px">Nel piano di questa settimana non c'è niente da comprare: pianifica i pasti in Settimana (o importa il piano di Claude).</p>`
-      : `<div class="lp-testa"><span class="small">${L.compra.length} da comprare${L.forse.length ? ` · ${L.forse.length} da controllare` : ""}${nPrezzi ? ` · <b>~${euro(tot)}</b> per ${nPrezzi} in offerta` : ""}</span>${daMettere.length ? `<button type="button" class="btn primario piccolo" id="lpTutto">🛒 Tutto in Spesa (${daMettere.length})</button>` : ""}</div>
+      : `<div class="lp-testa"><span class="small">${L.compra.length} da comprare${L.forse.length ? ` · ${L.forse.length} da controllare` : ""}${nPrezzi ? ` · <b>~${euro(tot)}</b> per ${nPrezzi === L.compra.length ? "tutti" : nPrezzi} (${daDove})` : ""}</span>${daMettere.length ? `<button type="button" class="btn primario piccolo" id="lpTutto">🛒 Tutto in Spesa (${daMettere.length})</button>` : ""}</div>
         ${gruppi.map(([gr, l]) => `<p class="sotto-gruppo">${esc(gr)}</p><div class="lista">${l.map(rigaC).join("")}</div>`).join("")}
         ${L.forse.length ? `<p class="sotto-gruppo">Forse ce l'hai: controlla</p><div class="lista">${L.forse.map(rigaC).join("")}</div>` : ""}
         ${L.prep.length ? `<p class="sotto-gruppo">Fatti in casa da rifare?</p><div class="lista">${L.prep.map(x => `<div class="riga"><div class="info"><div class="nome">${esc(x.nome)}</div><div class="sotto"><span>servono ${esc(x.serve)}</span><span class="muted">ne hai ${esc(x.ha)}</span></div></div>${x.ric && (x.ric.ingr || []).length ? `<button type="button" class="btn piccolo" data-lpr="${esc(x.ric.id)}">+ i suoi ingredienti</button>` : ""}</div>`).join("")}</div>` : ""}
         ${L.casa.length ? `<p class="sotto-gruppo">🏡 Dai genitori questa settimana</p><div class="lista">${L.casa.map(r => `<div class="riga"><div class="info"><div class="nome">${esc(r.nome)}</div><div class="sotto">${r.q ? `<span>${esc(r.q)}</span>` : `<span class="tag casa">a occhio</span>`}</div></div><button type="button" class="btn piccolo" data-lpg="${esc(r.id)}">↺ Compro</button></div>`).join("")}</div>` : ""}
-        <p class="muted small" style="margin:8px 4px 0">Dai pasti ${L.da < oggiISO() ? "da oggi a sabato" : "della settimana"}: ricette con le porzioni extra, colazione e snack, meno quello che c'è in dispensa (vasetti × peso della confezione). La stima in € usa solo le offerte importate.</p>`;
+        <p class="muted small" style="margin:8px 4px 0">Dai pasti ${L.da < oggiISO() ? "da oggi a sabato" : "della settimana"}: ricette con le porzioni extra, colazione e snack, meno quello che c'è in dispensa (vasetti × peso della confezione). La stima in € usa le offerte importate e, per il resto, l'ultimo prezzo degli scontrini.</p>`;
     return sezioneHtml("spesa:piano", `🗓 Dal piano · ${esc(etich)}`, `<div class="sett-nav lp-nav"><button class="freccia" id="lpPrima" aria-label="Settimana prima">‹</button><b>${L.off === 0 ? "questa settimana" : L.off === 1 ? "settimana prossima" : esc(etich)}</b><button class="freccia" id="lpDopo" aria-label="Settimana dopo">›</button></div>${corpo}`, sezioneAperta("spesa:piano", true, false), `<span class="sez-info">${L.compra.length ? `<span class="n">${L.compra.length}</span>` : ""}</span>`);
   }
   function collegaListaPiano(root) {
@@ -3886,12 +3888,375 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
     });
   }
 
+  /* ---------- SCONTRINO (v0.34.0) ----------
+     Scontrino digitale di Lidl Plus (screenshot) o foto di quello di carta → Claude lo trascrive (#SCONTRINO … #FINE) →
+     anteprima da approvare: dispensa aggiornata solo con le spunte, prodotti nuovi proposti (si possono saltare),
+     ultimo prezzo pagato per ingrediente (collezione "prezzi", id = alimento) e budget della settimana (collezione "scontrini").
+     Nel budget: alimentari + "casa nel budget" (carta igienica, Scottex); "casa" resta fuori.
+     Lo scontrino del sabato conta per la settimana che parte la domenica dopo (come la lista dal piano). */
+  const BUDGET_SETT = [70, 80];
+  const giornoMese = iso => new Date(iso + "T12:00:00").toLocaleDateString("it-IT", { day: "numeric", month: "short" });
+  let scontrini = [], prezzi = {}, configScontrino = null;
+  const settBudget = iso => isoData(inizioSettimana(piuGiorni(new Date(iso + "T12:00:00"), 1)));
+  const pagatoRiga = r => Math.max(0, (Number(r.prezzo) || 0) - (Number(r.sconto) || 0));
+  const valoreRiga = r => r.tipo === "sconto" ? -(Number(r.sconto) || 0) : pagatoRiga(r);
+  const nelBudget = r => r.tipo !== "casa";
+  const budgetScontrino = s => arr2((s.righe || []).filter(nelBudget).reduce((t, r) => t + valoreRiga(r), 0));
+  const sommaScontrino = s => arr2((s.righe || []).reduce((t, r) => t + valoreRiga(r), 0));
+  const arr2 = n => Math.round(n * 100) / 100;
+  const scontriniSett = da => scontrini.filter(s => settBudget(s.data || "") === da).sort((a, b) => (a.data || "").localeCompare(b.data || "") || (a.creato || "").localeCompare(b.creato || ""));
+  const luogoPerCategoria = c => ["Latticini", "Proteine", "Verdure"].includes(c) ? "frigo" : "dispensa";
+  const chiaveSalta = r => r.alimId ? "a:" + r.alimId : "n:" + normNome(r.nuovoProd ? r.nuovoProd.nome : r.testo);
+  const saltaSempre = r => !!(configScontrino && (configScontrino.salta || []).includes(chiaveSalta(r)));
+
+  function leggiScontrinoClaude(testo) {
+    const t = String(testo || "").replace(/\r/g, "").replace(/[*`]/g, "");
+    const blocchi = /#\s*SCONTRINO/i.test(t) ? t.split(/#\s*SCONTRINO/i).slice(1).map(b => b.split(/#\s*FINE/i)[0]) : [t];
+    return blocchi.map(b => {
+      const s = { negozio: "", data: null, totale: null, righe: [] };
+      b.split("\n").forEach(riga => {
+        const r = riga.trim();
+        let m;
+        if ((m = r.match(/^negozio\s*:\s*(.*)$/i))) { s.negozio = m[1].trim(); return; }
+        if ((m = r.match(/^data\s*:\s*(.*)$/i))) { s.data = dataIt(m[1]); return; }
+        if ((m = r.match(/^totale\s*:\s*(.*)$/i))) { s.totale = numIt(m[1]); return; }
+        if (!/^[-•–]\s*/.test(r) || !r.includes("|")) return;
+        const campi = r.replace(/^[-•–]\s*/, "").split("|").map(x => x.trim()).filter(Boolean);
+        const o = { testo: campi[0], prezzo: null, sconto: 0, n: null, kg: null, tipo: "cibo", nome: "", nuovo: "", categoria: null, nessuno: false };
+        campi.slice(1).forEach(c => {
+          const cl = c.toLowerCase().replace(/\s+/g, " ");
+          if (/^(sconto|coupon|buono)\b/.test(cl)) o.sconto += Math.abs(numIt(c) || 0);
+          else if (/^casa\b/.test(cl)) o.tipo = /budget/.test(cl) ? "casaBudget" : "casa";
+          else if (/^nuovo\s*:/.test(cl)) o.nuovo = c.replace(/^nuovo\s*:\s*/i, "").trim();
+          else if ((m = cl.replace(",", ".").match(/^(\d+(?:\.\d+)?)\s*(kg|g)$/))) o.kg = m[2] === "kg" ? Number(m[1]) : Number(m[1]) / 1000;
+          else if ((m = cl.match(/^(\d+)\s*(pz|pezzi|conf\.?|confezioni)$/)) || (m = cl.match(/^(\d+)\s*x$/))) o.n = Number(m[1]);
+          else if (/€|\beur\b/.test(cl) && o.prezzo == null) o.prezzo = numIt(c);
+          else if (gruppoDaTesto(c)) o.categoria = gruppoDaTesto(c);
+          else if (c === "?" || /^nessuno$/i.test(c)) o.nessuno = true;
+          else if (!o.nome) o.nome = c;
+        });
+        if (o.prezzo == null && o.sconto) { o.prezzo = 0; o.tipo = "sconto"; }   // buono o sconto sul totale
+        if (o.testo && o.prezzo != null) s.righe.push(o);
+      });
+      if (!s.data) s.data = oggiISO();
+      return s;
+    }).filter(s => s.righe.length);
+  }
+
+  /* abbinamento di una riga: prodotto della dispensa (meglio) → ingrediente del catalogo → prodotto nuovo da proporre */
+  function abbinaRigaScontrino(o) {
+    const r = Object.assign({}, o, { prodId: null, alimId: null, modo: null, dispensa: false, nConf: Math.max(1, Math.min(30, o.n || 1)), nuovoProd: null });
+    if (o.tipo === "casa" || o.tipo === "sconto") return r;
+    const pr = !o.nuovo && o.nome && prodotti.find(p => normNome(p.nome) === normNome(o.nome));
+    if (pr) { r.prodId = pr.id; r.alimId = pr.alimentoId || null; r.modo = "auto"; r.dispensa = true; return r; }
+    if (!o.nessuno && !o.nuovo && o.nome) {
+      const ab = abbinaAlimentoNome(o.nome);
+      if (ab) {
+        r.alimId = ab.alimId; r.modo = ab.modo;
+        const p2 = prodotti.find(p => p.alimentoId === ab.alimId && !finito(p)) || prodotti.find(p => p.alimentoId === ab.alimId);
+        if (p2) { r.prodId = p2.id; r.dispensa = true; return r; }
+      }
+    }
+    if (o.tipo === "casaBudget") return r;   // carta igienica e Scottex: in dispensa solo se ci sono già
+    proponiNuovoProdotto(r);
+    return r;
+  }
+  function proponiNuovoProdotto(r) {
+    const al = r.alimId && alimenti.find(a => a.id === r.alimId);
+    const cat = r.categoria || (al && GRUPPI_ALIM.includes(al.gruppo) ? al.gruppo : null);
+    r.prodId = null;
+    r.nuovoProd = { nome: r.nuovo || (al ? al.nome : r.nome || r.testo), marca: "", luogo: luogoPerCategoria(cat), categoria: cat, conf: Array(r.nConf).fill(3) };
+    r.dispensa = !saltaSempre(r);
+  }
+
+  /* ultimo prezzo pagato per un ingrediente: prezzo pieno della riga (prima degli sconti), a confezione e, se si sa il peso, al kg */
+  function prezzoDaRiga(r, s) {
+    const pr = r.prodId && prodotti.find(p => p.id === r.prodId);
+    const confG = pr && Number(pr.pesoConf) > 0 ? Number(pr.pesoConf) : null;
+    const pieno = Number(r.prezzo) || 0;
+    if (!pieno) return null;
+    const out = { euro: null, perKg: null, confG, ultimo: arr2(pagatoRiga(r)), kg: r.kg || null, n: r.kg ? null : r.nConf, data: s.data, negozio: s.negozio || "", testo: r.testo, sconto: Number(r.sconto) || 0, aggiornato: new Date().toISOString() };
+    if (r.kg) out.perKg = arr2(pieno / r.kg);
+    else { out.euro = arr2(pieno / r.nConf); if (confG) out.perKg = arr2(out.euro / confG * 1000); }
+    return out;
+  }
+  function costoAbituale(r) {
+    const pr = prezzi[r.id]; if (!pr) return null;
+    const g = r.manca != null ? r.manca : r.g + (r.pz && r.al && pesoPezzoAl(r.al) ? r.pz * pesoPezzoAl(r.al) : 0);
+    const p = prodottoDi(r.id), confG = pr.confG || (p ? Number(p.pesoConf) : 0);
+    if (pr.euro && confG && g) return Math.max(1, Math.ceil(g / confG - 0.05)) * pr.euro;
+    if (pr.perKg && g && !pr.euro) return g / 1000 * pr.perKg;
+    if (pr.euro) return pr.euro;
+    return pr.ultimo != null ? pr.ultimo : null;
+  }
+  /* stima di una riga della lista dal piano: prima l'offerta, poi l'ultimo prezzo dello scontrino */
+  function costoRiga(r) {
+    const o = offertaPer(r.id), c = costoStimato(r, o);
+    if (c != null) return { c, da: "offerta" };
+    const a = costoAbituale(r);
+    return a != null ? { c: a, da: "scontrino" } : null;
+  }
+
+  function testoScontrinoPerClaude() {
+    const perGruppo = GRUPPI_ALIM.map(g => [g, alimenti.filter(a => (GRUPPI_ALIM.includes(a.gruppo) ? a.gruppo : "Altro") === g).map(a => a.nome).sort((x, y) => x.localeCompare(y, "it"))]).filter(([, l]) => l.length);
+    const disp = [...new Set(prodotti.map(p => p.nome))].sort((x, y) => x.localeCompare(y, "it"));
+    return `APP PASTI · scontrino per Claude (${new Date().toLocaleDateString("it-IT")})
+
+Ti mando lo scontrino della spesa: lo screenshot dello scontrino digitale di Lidl Plus oppure la foto di quello di carta. Trascrivilo tra #SCONTRINO e #FINE, una riga per prodotto:
+
+#SCONTRINO
+negozio: Lidl
+data: 12/12/2026
+totale: 74,35 €
+- YOGURT GRECO 0% | 2 pz | 2,38 € | Yogurt greco 0%
+- PETTO DI POLLO | 0,734 kg | 7,27 € | Petto di pollo
+- PANETTONE CLASSICO | 4,49 € | sconto 0,50 € | nuovo: Panettone | Colazione e snack
+- CARTA IGIENICA 10 ROTOLI | 3,49 € | casa nel budget
+- DETERSIVO PIATTI | 1,99 € | casa
+#FINE
+
+In alto: negozio, data e il totale pagato come è scritto sullo scontrino.
+Campi della riga, separati da "|":
+1. il nome come è scritto sullo scontrino
+2. quantità, solo se serve: "2 pz" per più pezzi uguali, oppure il peso in kg per quello venduto a peso (frutta, verdura, carne, formaggi)
+3. prezzo della riga in €, prima degli sconti (per 2 pezzi, il prezzo dei 2 pezzi)
+4. "sconto 0,50 €" se sotto il prodotto c'è uno sconto o un coupon Lidl Plus: non toglierlo dal prezzo, scrivilo qui. Uno sconto sul totale (buono) va in una riga a parte: "- BUONO | sconto 2,00 €"
+5. a cosa corrisponde:
+   - il nome esatto di un prodotto della mia dispensa (lista qui sotto): è la scelta migliore
+   - altrimenti il nome esatto di un ingrediente del catalogo (lista qui sotto)
+   - altrimenti "nuovo: nome generico senza marca" e poi la categoria, una di: ${GRUPPI_ALIM.join(", ")}
+   - "casa nel budget" per carta igienica e Scottex (carta da cucina)
+   - "casa" per tutto il resto che non si mangia (detersivi, igiene, sacchetti, cose per la casa): resta fuori dal budget
+Non inventare: se una riga non si legge, scrivi quello che si legge e metti ? al posto dell'abbinamento. Alla fine controlla che la somma delle righe, meno gli sconti, faccia il totale.
+
+PRODOTTI NELLA MIA DISPENSA:
+${disp.length ? disp.join("; ") : "(ancora nessuno)"}
+
+INGREDIENTI NEL CATALOGO:
+${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}`;
+  }
+
+  function importaScontrino() {
+    apriScheda(`<h3>🧾 Scontrino</h3>
+      <p class="muted small" style="margin:-6px 0 8px">1. "Copia formato per Claude" e incollalo in una chat del Project con lo screenshot dello scontrino digitale di Lidl Plus (o la foto di quello di carta). 2. Incolla qui la risposta: prima di salvare controlli tutto.</p>
+      <textarea id="isTesto" rows="10" placeholder="#SCONTRINO&#10;data: …&#10;totale: …&#10;- PRODOTTO | prezzo | …&#10;#FINE"></textarea>
+      <p class="muted small" id="isMsg" style="margin:6px 2px 0"></p>
+      <div class="azioni"><button class="btn" id="isCopia">Copia formato per Claude</button><button class="btn primario" id="isLeggi">Leggi</button></div>`, (s, chiudi) => {
+      $("#isCopia", s).onclick = () => copiaTestoClaude(testoScontrinoPerClaude(), "Copiato: incollalo nella chat con Claude insieme allo scontrino");
+      $("#isLeggi", s).onclick = () => {
+        const letti = leggiScontrinoClaude($("#isTesto", s).value);
+        if (!letti.length) { $("#isMsg", s).textContent = "Non trovo righe: servono righe che iniziano con “-”, con almeno nome | prezzo."; return; }
+        chiudi(); setTimeout(() => anteprimaScontrino(letti, 0), 60);
+      };
+    });
+  }
+
+  function anteprimaScontrino(letti, k) {
+    const sc = letti[k];
+    const righe = sc.righe.map(abbinaRigaScontrino);
+    const doppio = sc.totale != null && scontrini.find(x => x.data === sc.data && Math.abs((Number(x.totale) || 0) - sc.totale) < 0.01);
+    apriScheda(`<div id="asCorpo"></div>`, (s, chiudi) => {
+      const disegna = () => {
+        const tot = sommaScontrino({ righe }), bud = budgetScontrino({ righe }), sett = settBudget(sc.data);
+        const nonTorna = sc.totale != null && Math.abs(tot - sc.totale) > 0.02;
+        const nDisp = righe.filter(r => r.dispensa && (r.prodId || r.nuovoProd)).length;
+        const gruppi = [
+          ["Nuovi: li aggiungo in dispensa?", righe.map((r, i) => [r, i]).filter(([r]) => r.nuovoProd)],
+          ["Già in dispensa", righe.map((r, i) => [r, i]).filter(([r]) => !r.nuovoProd && r.prodId)],
+          ["Altro nel budget", righe.map((r, i) => [r, i]).filter(([r]) => !r.nuovoProd && !r.prodId && r.tipo !== "casa")],
+          ["Casa: fuori dal budget", righe.map((r, i) => [r, i]).filter(([r]) => r.tipo === "casa")]
+        ].filter(([, l]) => l.length);
+        $("#asCorpo", s).innerHTML = `
+          <h3>🧾 ${esc(sc.negozio || "Scontrino")} · ${esc(giornoBreve(sc.data))}</h3>
+          ${letti.length > 1 ? `<p class="small muted" style="margin:-8px 0 6px">Scontrino ${k + 1} di ${letti.length}</p>` : ""}
+          <div class="sc-riepilogo">
+            <div><span class="small muted">Nel budget</span><b id="asBudget">${euro(bud)}</b><span class="small muted">settimana dal ${esc(giornoMese(sett))}</span></div>
+            <div><span class="small muted">Totale</span><b>${euro(sc.totale != null ? sc.totale : tot)}</b><span class="small muted">${righe.length} righe</span></div>
+          </div>
+          ${nonTorna ? `<p class="avviso-sc">⚠️ La somma delle righe (${euro(tot)}) non fa il totale (${euro(sc.totale)}): forse manca una riga o uno sconto. Puoi salvare lo stesso o chiedere a Claude di ricontrollare.</p>` : ""}
+          ${doppio ? `<p class="avviso-sc">⚠️ Uno scontrino con la stessa data e lo stesso totale è già salvato.</p>` : ""}
+          <p class="muted small" style="margin:6px 2px 8px">Spunta quello che va in dispensa (+ confezioni piene). Il prezzo si salva per l'ingrediente collegato e serve alla stima della lista dal piano.</p>
+          ${gruppi.map(([t, l]) => `<p class="sotto-gruppo">${esc(t)}</p>${l.map(([r, i]) => rigaAnteprima(r, i)).join("")}`).join("")}
+          <div class="azioni"><button class="btn" id="asAnnulla">Annulla</button><button class="btn primario" id="asOk">Salva${nDisp ? ` · ${nDisp} in dispensa` : ""}</button></div>`;
+        s.querySelectorAll("[data-asdisp]").forEach(c => c.onchange = () => { righe[Number(c.dataset.asdisp)].dispensa = c.checked; disegna(); });
+        s.querySelectorAll("[data-asn]").forEach(b => b.onclick = async () => {
+          const r = righe[Number(b.dataset.asn)];
+          const q = await chiediQuantita({ titolo: r.testo, testo: "Quante confezioni vanno in dispensa?", valore: r.nConf, unita: "conf.", conferma: "Ok" });
+          if (q && q.qta > 0) { r.nConf = Math.min(30, Math.round(q.qta)); if (r.nuovoProd) r.nuovoProd.conf = Array(r.nConf).fill(3); }
+          disegna();
+        });
+        s.querySelectorAll("[data-asmod]").forEach(b => b.onclick = () => {
+          const r = righe[Number(b.dataset.asmod)], np = r.nuovoProd;
+          modificaRigaDispensa(Object.assign(np, { es: null }), () => {
+            if (np.es) { r.prodId = np.es.id; r.alimId = r.alimId || np.es.alimentoId || null; r.nuovoProd = null; r.dispensa = true; r.modo = "auto"; }
+            else { if (np.alimId && !r.alimId) { r.alimId = np.alimId; r.modo = np.modoAl; } r.nConf = Math.max(1, np.conf.length); }
+            disegna();
+          });
+        });
+        s.querySelectorAll("[data-ascam]").forEach(b => b.onclick = () => cambiaRigaScontrino(righe[Number(b.dataset.ascam)], disegna));
+        $("#asAnnulla", s).onclick = chiudi;
+        $("#asOk", s).onclick = async () => {
+          const btn = $("#asOk", s); btn.disabled = true; btn.textContent = "Salvo…";
+          try {
+            const n = await salvaScontrino(sc, righe);
+            chiudi(); toast(`Scontrino salvato · ${euro(budgetScontrino({ righe }))} nel budget${n ? ` · ${n} in dispensa` : ""}`);
+            if (k + 1 < letti.length) setTimeout(() => anteprimaScontrino(letti, k + 1), 300);
+          } catch (e) { btn.disabled = false; btn.textContent = "Salva"; errore(e); }
+        };
+      };
+      disegna();
+    });
+  }
+  function rigaAnteprima(r, i) {
+    const al = r.alimId && alimenti.find(a => a.id === r.alimId), pr = r.prodId && prodotti.find(p => p.id === r.prodId);
+    const qta = r.kg ? fmtG(r.kg * 1000) : r.n > 1 ? `${r.n} pz` : "";
+    const prezzo = `${qta ? esc(qta) + " · " : ""}<b>${euro(r.tipo === "sconto" ? -r.sconto : pagatoRiga(r))}</b>${r.sconto && r.tipo !== "sconto" ? ` <span class="muted">(${euro(r.prezzo)} − sconto ${euro(r.sconto)})</span>` : ""}`;
+    const stato = r.tipo === "casa" || r.tipo === "sconto" ? "spento" : r.nuovoProd ? "nuovo" : r.modo === "proposto" ? "forse" : r.prodId || al ? "ok" : "";
+    let dove = "";
+    if (r.tipo === "casa") dove = `<span class="muted">casa · fuori dal budget</span>`;
+    else if (r.tipo === "sconto") dove = `<span class="muted">sconto sul totale</span>`;
+    else if (pr) dove = `→ 🧺 ${esc(pr.nome)} <span class="muted">· ora ${esc(descrConf(confDi(pr)))}</span>`;
+    else if (r.nuovoProd) dove = `→ 🆕 ${esc(r.nuovoProd.nome)} <span class="muted">· ${esc(nomeLuogo(r.nuovoProd.luogo))}${r.nuovoProd.categoria ? " · " + esc(r.nuovoProd.categoria) : ""}</span>`;
+    else dove = `<span class="muted">${r.tipo === "casaBudget" ? "casa · nel budget" : "non in dispensa"}</span>`;
+    const ingr = r.tipo === "casa" || r.tipo === "sconto" ? "" : al ? `<div class="small">💶 prezzo per: ${esc(al.nome)}${r.modo === "proposto" ? ` <span class="tag warn">da confermare</span>` : ""}</div>` : r.tipo === "cibo" ? `<div class="small muted">💶 nessun ingrediente collegato: il prezzo non si salva</div>` : "";
+    const spunta = r.prodId || r.nuovoProd ? `<div class="sc-disp"><label class="spunta piccola" style="margin:0"><input type="checkbox" data-asdisp="${i}" ${r.dispensa ? "checked" : ""}> ${r.nuovoProd ? "Aggiungi in dispensa" : "In dispensa"}</label><button type="button" class="btn piccolo" data-asn="${i}"${r.dispensa ? "" : " disabled"}>+${r.nConf} conf.</button></div>` : "";
+    return `<div class="ab-riga ${stato}${r.nuovoProd && !r.dispensa ? " saltato" : ""}">
+      <div class="ab-testo"><b>${esc(r.testo)}</b> <span class="small">${prezzo}</span>
+        <div class="small">${dove}</div>${ingr}${spunta}</div>
+      <div class="ab-azioni">${r.nuovoProd ? `<button type="button" class="btn piccolo" data-asmod="${i}">Modifica</button>` : ""}${r.tipo !== "sconto" ? `<button type="button" class="btn piccolo" data-ascam="${i}">Cambia</button>` : ""}</div></div>`;
+  }
+  /* "Cambia": prodotto della dispensa, ingrediente per il prezzo, tipo (alimentare / casa nel budget / casa) */
+  function cambiaRigaScontrino(r, poi) {
+    apriScheda(`<h3 style="text-transform:none">${esc(r.testo)}</h3>
+      <div class="menu-voci">
+        <button type="button" class="menu-voce" id="crProd"><b>🧺 Prodotto della dispensa</b><span class="small muted">${r.prodId ? esc((prodotti.find(p => p.id === r.prodId) || {}).nome || "") : "Collega a un prodotto che hai già"}</span></button>
+        ${r.prodId ? `<button type="button" class="menu-voce" id="crNuovo"><b>🆕 Prodotto nuovo</b><span class="small muted">Non è nessuno di quelli in dispensa</span></button>` : ""}
+        <button type="button" class="menu-voce" id="crIngr"><b>💶 Ingrediente per il prezzo</b><span class="small muted">${r.alimId ? esc(nomeAlimId(r.alimId)) : "Scegli dal catalogo (o crealo)"}</span></button>
+      </div>
+      <div class="campo" style="margin-top:12px"><span>Che cos'è</span><div class="scelta" id="crTipo"><button type="button" data-v="cibo">Alimentare</button><button type="button" data-v="casaBudget">Casa nel budget</button><button type="button" data-v="casa">Casa, fuori</button></div></div>
+      <div class="azioni"><button class="btn primario" id="crOk">Fatto</button></div>`, (s, chiudi) => {
+      const fine = () => { chiudi(); poi(); };
+      scelta($("#crTipo", s), r.tipo, v => {
+        r.tipo = v;
+        if (v === "casa") { r.prodId = null; r.nuovoProd = null; r.dispensa = false; }
+        else if (v === "cibo" && !r.prodId && !r.nuovoProd) proponiNuovoProdotto(r);
+      });
+      $("#crOk", s).onclick = fine;
+      $("#crProd", s).onclick = () => { chiudi(); scegliProdotto(r.nome || r.testo, p => { if (p) { r.prodId = p.id; r.nuovoProd = null; r.dispensa = true; if (r.tipo === "casa") r.tipo = "cibo"; if (p.alimentoId) { r.alimId = p.alimentoId; r.modo = "auto"; } } poi(); }); };
+      const bn = $("#crNuovo", s); if (bn) bn.onclick = () => { if (r.tipo === "casa") r.tipo = "cibo"; proponiNuovoProdotto(r); r.dispensa = true; fine(); };
+      $("#crIngr", s).onclick = () => { chiudi(); scegliAlimento(r.nome || r.testo, al => { if (al && !al.prep) { r.alimId = al.id; r.modo = "auto"; if (r.nuovoProd && !r.nuovo) r.nuovoProd.nome = al.nome; if (r.nuovoProd && !r.nuovoProd.categoria && GRUPPI_ALIM.includes(al.gruppo)) { r.nuovoProd.categoria = al.gruppo; r.nuovoProd.luogo = luogoPerCategoria(al.gruppo); } } poi(); }); };
+    });
+  }
+  function scegliProdotto(cercaIniziale, onScelta) {
+    apriScheda(`<h3>Scegli dalla dispensa</h3>
+      <input class="cerca" id="spCerca" type="search" placeholder="Cerca un prodotto…" value="${esc(cercaIniziale || "")}" autocomplete="off">
+      <div id="spLista" class="lista" style="margin-top:8px"></div>
+      <div class="azioni"><button class="btn" id="spAnnulla">Annulla</button></div>`, (s, chiudi) => {
+      const disegna = () => {
+        const parole = normNome($("#spCerca", s).value).split(" ").filter(w => w.length > 2 && !PAROLE_VUOTE.includes(w));
+        const punti = p => { const n = normNome(p.nome); return parole.filter(w => n.includes(w.slice(0, 5))).length; };
+        const lista = prodotti.map(p => [p, punti(p)]).filter(([, k]) => !parole.length || k > 0).sort((a, b) => b[1] - a[1] || (a[0].nome || "").localeCompare(b[0].nome || "", "it")).slice(0, 40).map(([p]) => p);
+        const tutti = !lista.length && parole.length ? prodotti.slice().sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "it")) : lista;
+        $("#spLista", s).innerHTML = (!lista.length && parole.length ? `<p class="muted small" style="margin:8px">Nessun prodotto con questo nome: eccoli tutti.</p>` : "") + tutti.map(p => `<div class="riga"><div class="info"><button class="apri" data-spp="${p.id}"><div class="nome">${esc(p.nome)}</div><div class="sotto"><span>${esc(nomeLuogo(p.luogo))}</span><span>${esc(descrConf(confDi(p)))}</span></div></button></div></div>`).join("");
+        s.querySelectorAll("[data-spp]").forEach(b => b.onclick = () => { chiudi(); onScelta(prodotti.find(p => p.id === b.dataset.spp)); });
+      };
+      $("#spCerca", s).oninput = disegna; disegna();
+      $("#spAnnulla", s).onclick = () => { chiudi(); onScelta(null); };
+    });
+  }
+
+  async function salvaScontrino(sc, righe) {
+    const ora = new Date().toISOString();
+    let nDisp = 0;
+    for (const r of righe) {
+      if (r.tipo === "casa" || r.tipo === "sconto" || !r.dispensa) continue;
+      if (r.prodId) {
+        const p = prodotti.find(x => x.id === r.prodId); if (!p) continue;
+        if (await salvaConf(p, confDi(p).concat(Array(r.nConf).fill(3)), { tipo: "comprato", separato: true, patch: { inLista: false } })) nDisp++;
+      } else if (r.nuovoProd) {
+        const np = r.nuovoProd;
+        const dati = { nome: np.nome, marca: np.marca || null, luogo: np.luogo, modo: "conf", conf: ordinaConf(np.conf && np.conf.length ? np.conf : Array(r.nConf).fill(3)), base: false, categoria: np.categoria || null, alimentoId: r.alimId || null, pesoConf: null, scadenza: null, orto: false, note: "", creato: ora, aggiornato: ora };
+        const ref = await store.collection("prodotti").add(dati);
+        r.prodId = ref && ref.id;
+        registra({ tipo: "nuovo", separato: true, prodId: r.prodId, nome: np.nome, a: dati.conf, livello: true });
+        nDisp++;
+      }
+    }
+    /* in Spesa: le voci aggiunte a mano o dal piano per questi ingredienti diventano spuntate */
+    const ids = new Set(righe.filter(r => r.alimId && r.tipo !== "casa").map(r => r.alimId));
+    for (const x of extra.filter(x => !x.fatto && x.alimId && ids.has(x.alimId))) await store.collection("spesa_extra").doc(x.id).update({ fatto: true });
+    /* ultimo prezzo per ingrediente (lo scontrino più recente vince) */
+    for (const r of righe) {
+      if (!r.alimId || r.tipo === "casa" || r.tipo === "sconto" || (prezzi[r.alimId] && (prezzi[r.alimId].data || "") > sc.data)) continue;
+      const pz = prezzoDaRiga(r, sc); if (pz) { await store.collection("prezzi").doc(r.alimId).set(pz); prezzi[r.alimId] = pz; }
+    }
+    /* prodotti nuovi saltati: la prossima volta partono già saltati */
+    const salta = new Set((configScontrino && configScontrino.salta) || []);
+    righe.filter(r => r.nuovoProd).forEach(r => { if (r.dispensa) salta.delete(chiaveSalta(r)); else salta.add(chiaveSalta(r)); });
+    await store.collection("config").doc("scontrino").set(Object.assign({}, configScontrino || {}, { salta: [...salta] }));
+    const doc = {
+      data: sc.data, negozio: sc.negozio || "", totale: sc.totale != null ? sc.totale : sommaScontrino({ righe }), creato: ora,
+      righe: righe.map(r => ({ testo: r.testo, prezzo: Number(r.prezzo) || 0, sconto: Number(r.sconto) || 0, n: r.n || null, kg: r.kg || null, tipo: r.tipo, alimId: r.alimId || null, prodId: r.prodId || null, dispensa: !!(r.dispensa && r.prodId) }))
+    };
+    doc.budget = budgetScontrino(doc);
+    await store.collection("scontrini").add(doc);
+    return nDisp;
+  }
+
+  /* riquadro in cima a Spesa: quanto è stato speso nella settimana (scontrini) rispetto al budget */
+  function htmlBudget() {
+    const da = settBudget(oggiISO()), lista = scontriniSett(da);
+    const spesi = arr2(lista.reduce((t, s) => t + budgetScontrino(s), 0));
+    const [min, max] = BUDGET_SETT, perc = Math.min(100, Math.round(spesi / max * 100));
+    const stato = spesi > max ? `<span class="tag warn">${euro(arr2(spesi - max))} sopra</span>` : lista.length ? `<span class="muted">restano ${euro(arr2(Math.max(0, min - spesi)))}–${euro(arr2(max - spesi))}</span>` : "";
+    return `<div class="budget-sett">
+      <div class="bs-testa"><span>🧾 Spesa della settimana dal ${esc(giornoMese(da))}</span><b>${euro(spesi)}</b></div>
+      <div class="giro-barra bs-barra${spesi > max ? " sopra" : ""}" aria-hidden="true"><i style="width:${perc}%"></i><span class="bs-min" style="left:${Math.round(min / max * 100)}%"></span></div>
+      <div class="small bs-info"><span class="muted">budget ${min}–${max} € · ${lista.length ? `${lista.length} ${lista.length === 1 ? "scontrino" : "scontrini"}` : "nessuno scontrino"}</span>${stato}</div>
+      ${!lista.length ? `<p class="small muted" style="margin:6px 0 0">Dopo la spesa: screenshot dello scontrino digitale di Lidl Plus (o foto di quello di carta) a Claude, poi importa qui la risposta.</p>` : ""}
+      <div class="azioni-valori" style="margin:8px 0 0"><button class="btn primario piccolo" id="scImporta">🧾 Scontrino</button>${scontrini.length ? `<button class="btn piccolo" id="scStorico">Storico</button>` : ""}<button class="btn piccolo" id="scFormato">Copia formato per Claude</button></div>
+    </div>`;
+  }
+  function collegaBudget(root) {
+    const bi = $("#scImporta", root); if (bi) bi.onclick = importaScontrino;
+    const bs = $("#scStorico", root); if (bs) bs.onclick = storicoScontrini;
+    const bf = $("#scFormato", root); if (bf) bf.onclick = () => copiaTestoClaude(testoScontrinoPerClaude(), "Copiato: incollalo nella chat con Claude insieme allo scontrino");
+  }
+  function storicoScontrini() {
+    const sett = [...new Set(scontrini.map(s => settBudget(s.data || "")))].sort().reverse();
+    apriScheda(`<h3>Scontrini</h3>
+      <p class="muted small" style="margin:-6px 0 8px">Per settimana, da domenica a sabato (lo scontrino del sabato conta per la settimana dopo). Nel budget: alimentari, carta igienica e Scottex.</p>
+      ${sett.map(da => {
+        const l = scontriniSett(da), tot = arr2(l.reduce((t, s) => t + budgetScontrino(s), 0));
+        return `<p class="sotto-gruppo">Dal ${esc(giornoMese(da))} · ${euro(tot)}${tot > BUDGET_SETT[1] ? " ⚠️" : ""}</p><div class="lista">${l.map(s => `<div class="riga"><div class="info"><button class="apri" data-sco="${s.id}"><div class="nome">${esc(giornoBreve(s.data))} · ${esc(s.negozio || "Scontrino")}</div><div class="sotto"><span><b>${euro(budgetScontrino(s))}</b> nel budget</span><span class="muted">totale ${euro(s.totale)} · ${(s.righe || []).length} righe</span></div></button></div></div>`).join("")}</div>`;
+      }).join("")}
+      <div class="azioni"><button class="btn primario" id="ssChiudi">Chiudi</button></div>`, (s, chiudi) => {
+      $("#ssChiudi", s).onclick = chiudi;
+      s.querySelectorAll("[data-sco]").forEach(b => b.onclick = () => { chiudi(); setTimeout(() => vediScontrino(b.dataset.sco), 60); });
+    });
+  }
+  function vediScontrino(id) {
+    const sc = scontrini.find(x => x.id === id); if (!sc) return;
+    const tipo = r => r.tipo === "casa" ? "casa, fuori" : r.tipo === "casaBudget" ? "casa nel budget" : r.tipo === "sconto" ? "sconto" : "";
+    apriScheda(`<h3>🧾 ${esc(sc.negozio || "Scontrino")} · ${esc(giornoBreve(sc.data))}</h3>
+      <p class="small" style="margin:-6px 0 8px"><b>${euro(budgetScontrino(sc))}</b> nel budget · totale ${euro(sc.totale)}</p>
+      <div class="lista">${(sc.righe || []).map(r => `<div class="riga"><div class="info"><div class="nome" style="white-space:normal">${esc(r.testo)}</div><div class="sotto"><span><b>${euro(valoreRiga(r))}</b></span>${r.kg ? `<span>${fmtG(r.kg * 1000)}</span>` : r.n > 1 ? `<span>${r.n} pz</span>` : ""}${r.alimId ? `<span>→ ${esc(nomeAlimId(r.alimId))}</span>` : ""}${tipo(r) ? `<span class="tag casa">${tipo(r)}</span>` : ""}${r.dispensa ? `<span class="tag ok-tag">in dispensa</span>` : ""}</div></div></div>`).join("")}</div>
+      <div class="azioni"><button class="btn pericolo" id="vsElimina">Elimina</button><button class="btn" id="vsIndietro">‹ Scontrini</button></div>`, (s, chiudi) => {
+      $("#vsIndietro", s).onclick = () => { chiudi(); setTimeout(storicoScontrini, 60); };
+      $("#vsElimina", s).onclick = async () => {
+        if (!confirm("Eliminare questo scontrino? Esce dal budget; la dispensa e i prezzi salvati restano come sono.")) return;
+        try { await store.collection("scontrini").doc(id).delete(); chiudi(); toast("Scontrino eliminato"); } catch (e) { errore(e); }
+      };
+    });
+  }
+
   function renderSpesa() {
     const bassi = prodotti.filter(inSpesa).sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "it"));
     const daRifare = prep.filter(prepBassa).sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "it"));
     const aMano = extra.slice().sort((a, b) => (a.fatto === b.fatto ? (a.creato || "").localeCompare(b.creato || "") : a.fatto ? 1 : -1));
     view.innerHTML = `
       ${configPiano && configPiano.stimaSpesa != null ? `<div class="stima-spesa">🤖 Stima di Claude per la settimana dal ${esc(new Date(configPiano.settimana + "T12:00:00").toLocaleDateString("it-IT", { day: "numeric", month: "short" }))}: <b>~${nInt(configPiano.stimaSpesa)} €</b> <span class="muted">(budget 70–80 €)</span></div>` : ""}
+      <div id="budgetSett">${htmlBudget()}</div>
       <div id="listaPiano">${htmlListaPiano()}</div>
       <div id="offerte">${sezioneOfferte()}</div>
       <div class="due" style="grid-template-columns:1fr auto;margin:14px 0 6px">
@@ -3918,6 +4283,7 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
     };
     $("#addExtra").onclick = aggiungi;
     collegaOfferte($("#offerte"));
+    collegaBudget($("#budgetSett"));
     collegaListaPiano(view);
     $("#nuovoExtra").onkeydown = e => { if (e.key === "Enter") aggiungi(); };
     view.querySelectorAll("[data-preso]").forEach(b => b.onclick = () => preso(b.dataset.preso));
@@ -4330,7 +4696,7 @@ ${usati.length ? usati.join("; ") : "(nessuno)"}`;
   async function esporta() {
     try {
       const out = { app: "app-pasti", versione: VERSIONE_APP, esportato: new Date().toISOString(), dati: {} };
-      for (const c of ["pasti", "prodotti", "alimenti", "spesa_extra", "preparazioni", "infornate", "offerte", "movimenti", "promemoria", "ricette", "sapori", "config"]) {
+      for (const c of ["pasti", "prodotti", "alimenti", "spesa_extra", "preparazioni", "infornate", "offerte", "movimenti", "promemoria", "ricette", "sapori", "scontrini", "prezzi", "config"]) {
         const r = await store.collection(c).get();
         out.dati[c] = r.docs.map(d => Object.assign({ id: d.id }, d.data()));
       }
@@ -4439,7 +4805,7 @@ ${usati.length ? usati.join("; ") : "(nessuno)"}`;
     store = window.APStore.creaStore(sb, casa);
     $("#tabs").hidden = false; $("#btnImpostazioni").hidden = false;
     store.collection("prodotti").onSnapshot(r => { prodotti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); caricatiProdotti = true; migraConfezioni(); aggiornaVista(); }, errore);
-    store.collection("config").onSnapshot(r => { config = {}; routine = {}; configStime = null; configObiettivi = null; configPersone = null; r.docs.forEach(d => { if (d.id === "persone") configPersone = d.data(); if (d.id === "porzioni") config = d.data(); if (d.id === "stime") configStime = d.data(); if (d.id === "obiettivi") configObiettivi = d.data(); if (d.id === "routine") routine = d.data(); if (d.id === "ricette") configRicette = d.data(); if (d.id === "migrazioni") configMigrazioni = d.data(); if (d.id === "piano") configPiano = d.data(); if (d.id === "sapori") configSapori = d.data(); if (d.id === "giro") configGiro = d.data(); if (d.id === "listaPiano") configListaPiano = d.data(); }); caricataConfig = true; migraUova(); migraConfezioni(); assicuraPromGiro(); aggiornaVista(); }, errore);
+    store.collection("config").onSnapshot(r => { config = {}; routine = {}; configStime = null; configObiettivi = null; configPersone = null; r.docs.forEach(d => { if (d.id === "persone") configPersone = d.data(); if (d.id === "porzioni") config = d.data(); if (d.id === "stime") configStime = d.data(); if (d.id === "obiettivi") configObiettivi = d.data(); if (d.id === "routine") routine = d.data(); if (d.id === "ricette") configRicette = d.data(); if (d.id === "migrazioni") configMigrazioni = d.data(); if (d.id === "piano") configPiano = d.data(); if (d.id === "sapori") configSapori = d.data(); if (d.id === "giro") configGiro = d.data(); if (d.id === "listaPiano") configListaPiano = d.data(); if (d.id === "scontrino") configScontrino = d.data(); }); caricataConfig = true; migraUova(); migraConfezioni(); assicuraPromGiro(); aggiornaVista(); }, errore);
     store.collection("ricette").onSnapshot(r => { ricette = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("varianti").onSnapshot(r => { varianti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("promemoria").onSnapshot(r => { prom = r.docs.map(d => Object.assign({ id: d.id }, d.data())); caricatiProm = true; assicuraPromGiro(); aggiornaVista(); }, errore);
@@ -4451,6 +4817,8 @@ ${usati.length ? usati.join("; ") : "(nessuno)"}`;
     store.collection("infornate").onSnapshot(r => { infornate = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("preparazioni").onSnapshot(r => { prep = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("spesa_extra").onSnapshot(r => { extra = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
+    store.collection("scontrini").onSnapshot(r => { scontrini = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
+    store.collection("prezzi").onSnapshot(r => { prezzi = {}; r.docs.forEach(d => prezzi[d.id] = d.data()); aggiornaVista(); }, errore);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") store.ricarica(); });
     pushRinnova();
     render();
