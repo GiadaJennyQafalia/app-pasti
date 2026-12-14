@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.32.0";
+  const VERSIONE_APP = "0.33.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -3767,12 +3767,132 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
   }
 
   /* ---------- DA COMPRARE ---------- */
+  /* ---------- LISTA DELLA SPESA DAL PIANO (v0.33.0) ----------
+     Somma gli ingredienti dei pasti della settimana (ricette con porzioni ed extra, colazione e snack),
+     toglie la dispensa (vasetti × peso della confezione), divide: da comprare · forse ce l'hai · preparazioni · dai genitori.
+     Di sabato la settimana è quella che parte la domenica dopo. "A occhio" senza quantità. Prezzi solo dalle offerte. */
+  let settPianoOff = null, configListaPiano = null;
+  const offsetListaPiano = () => settPianoOff !== null ? settPianoOff : (new Date().getDay() === 6 ? 1 : 0);
+  const daGenitori = (id, al) => !!al && !al.prep && !/passata|pelati|polpa|surgel|scatola|sott.?olio|succo|confettur|marmellat/i.test(al.nome || "") && (["Frutta", "Verdure"].includes(al.gruppo) || /\b(miele|grana|parmigiano)\b/i.test(al.nome || ""));
+  function disponibileG(id, al) {
+    /* null = nessun prodotto collegato; {forse} = c'è ma senza peso; {g} = grammi stimati in casa */
+    const ps = prodotti.filter(p => p.alimentoId === id && !finito(p));
+    if (!ps.length) return null;
+    let g = 0, forse = [];
+    ps.forEach(p => { const pc = Number(p.pesoConf) || 0; if (pc) g += quantConf(confDi(p)) * pc; else forse.push(p); });
+    return { g, forse, ps };
+  }
+  function calcolaListaPiano() {
+    const off = offsetListaPiano(), [da, a] = settimanaDa(off), oggi = oggiISO();
+    const inizio = da > oggi ? da : oggi;
+    const m = inizio <= a ? consumiPeriodo(inizio, a) : {};
+    const cfg = configListaPiano && configListaPiano.settimana === da ? configListaPiano : { settimana: da, genitori: [] };
+    const out = { da, a, off, compra: [], forse: [], prep: [], casa: [], cfg };
+    Object.entries(m).forEach(([id, v]) => {
+      const al = trovaAlimento(id), nome = al ? al.nome : nomeAlimId(id);
+      const g = v.g + v.gPrev, pz = v.pz + v.pzPrev;
+      if (!g && !pz) return;
+      if (String(id).startsWith("ric:") || String(id).startsWith("prep:")) {
+        const ric = String(id).startsWith("ric:") ? ricette.find(r => r.id === id.slice(4)) : null;
+        const pr = String(id).startsWith("prep:") ? prep.find(x => x.id === id.slice(5)) : prep.find(x => ric && x.ricId === ric.id);
+        const ricP = ric || (pr && pr.ricId && ricette.find(r => r.id === pr.ricId));
+        const unita = pr ? (pr.unita || "").trim().toLowerCase() : "";
+        const ha = pr ? Number(pr.qta) || 0 : 0;
+        const serve = pz ? pz : g;
+        const confronto = pr && ((pz && unita !== "g") || (!pz && unita === "g"));
+        if (confronto && ha >= serve) return;   // ce n'è abbastanza
+        out.prep.push({ id, nome: (pr ? pr.nome : (ricP ? ricP.nome : nome.replace(" (fatto in casa)", ""))), serve: pz ? fmtPz(pz) : fmtG(g), ha: pr ? fmtQta(pr) : "niente", ric: ricP || null });
+        return;
+      }
+      const q = v.occhio ? "" : [g ? fmtG(arrot(g)) : "", pz ? fmtPz(pz) : ""].filter(Boolean).join(" + ");
+      const riga = { id, al, nome, g, pz, occhio: v.occhio, q };
+      if (cfg.genitori.includes(id)) { out.casa.push(riga); return; }
+      const disp = disponibileG(id, al);
+      const pp = al && pesoPezzoAl(al);
+      const serveG = g + (pz && pp ? pz * pp : 0);
+      if (disp) {
+        if (v.occhio || disp.forse.length) { riga.ce = disp.ps.map(p => `${p.nome}: ${descrConf(confDi(p))}`).join(" · "); if (v.occhio || !serveG || disp.g < serveG) { out.forse.push(riga); } return; }
+        if (serveG && disp.g >= serveG) return;   // basta quello in casa
+        if (serveG) { riga.manca = serveG - disp.g; riga.q = "≈ " + fmtG(arrot(riga.manca)) + (pz && pp ? ` (≈ ${Math.ceil(riga.manca / pp)} pz)` : ""); riga.ce = disp.ps.map(p => `${descrConf(confDi(p))}`).join(" · "); }
+      }
+      out.compra.push(riga);
+    });
+    const nomeOrd = (x, y) => x.nome.localeCompare(y.nome, "it");
+    out.compra.sort(nomeOrd); out.forse.sort(nomeOrd); out.prep.sort(nomeOrd); out.casa.sort(nomeOrd);
+    return out;
+  }
+  function confPerRiga(r) {
+    const p = prodotti.find(x => x.alimentoId === r.id && Number(x.pesoConf) > 0);
+    const g = r.manca != null ? r.manca : r.g + (r.pz && r.al && pesoPezzoAl(r.al) ? r.pz * pesoPezzoAl(r.al) : 0);
+    if (!p || !g) return "";
+    return `${Math.max(1, Math.ceil(g / Number(p.pesoConf) - 0.05))} conf. da ${fmtG(Number(p.pesoConf))}`;
+  }
+  function offertaPer(id) { return offerteValide().find(o => o.alimId === id) || null; }
+  function costoStimato(r, o) {
+    const g = r.manca != null ? r.manca : r.g + (r.pz && r.al && pesoPezzoAl(r.al) ? r.pz * pesoPezzoAl(r.al) : 0);
+    if (!o || !o.prezzo) return null;
+    if (o.confG) return Math.max(1, Math.ceil(g / o.confG - 0.05)) * o.prezzo;
+    if (o.perKg && g) return g / 1000 * o.prezzo;
+    return o.prezzo;
+  }
+  const testoSpesaPiano = r => `${r.nome}${r.q ? " — " + r.q : ""}${confPerRiga(r) ? " (" + confPerRiga(r) + ")" : ""}`;
+  const giaInSpesa = (id, da) => extra.some(x => x.alimId === id && x.daPiano === da && !x.fatto);
+  function htmlListaPiano() {
+    const L = calcolaListaPiano();
+    const etich = `${new Date(L.da + "T12:00:00").getDate()} – ${new Date(L.a + "T12:00:00").toLocaleDateString("it-IT", { day: "numeric", month: "short" })}`;
+    const daMettere = L.compra.filter(r => !giaInSpesa(r.id, L.da));
+    let tot = 0, nPrezzi = 0;
+    L.compra.forEach(r => { const c = costoStimato(r, offertaPer(r.id)); if (c != null) { tot += c; nPrezzi++; } });
+    const btnSpesa = r => giaInSpesa(r.id, L.da) ? `<span class="tag ok-tag">✓ in Spesa</span>` : `<button type="button" class="btn piccolo" data-lpm="${esc(r.id)}">+ Spesa</button>`;
+    const btnCasa = r => daGenitori(r.id, r.al) ? `<button type="button" class="btn piccolo casa-btn" data-lpg="${esc(r.id)}" title="Questa settimana arriva dai genitori">🏡</button>` : "";
+    const rigaC = r => { const o = offertaPer(r.id), conf = confPerRiga(r);
+      return `<div class="riga"><div class="info"><div class="nome" style="white-space:normal">${esc(r.nome)}</div><div class="sotto">${r.occhio ? `<span class="tag casa">a occhio</span>` : r.q ? `<span><b>${esc(r.q)}</b></span>` : ""}${conf ? `<span class="tag">${esc(conf)}</span>` : ""}${r.ce ? `<span class="muted">in casa: ${esc(r.ce)}</span>` : ""}${o ? `<span class="tag warn">in offerta ${esc(euro(o.prezzo))}${o.perKg ? "/kg" : ""}${scontoDi(o) ? " −" + scontoDi(o) + "%" : ""}</span>` : ""}</div></div><div class="lp-azioni">${btnCasa(r)}${btnSpesa(r)}</div></div>`; };
+    const gruppi = ["Verdure", "Frutta"].concat(GRUPPI_ALIM.filter(g => !["Verdure", "Frutta"].includes(g))).map(gr => [gr, L.compra.filter(r => (r.al && GRUPPI_ALIM.includes(r.al.gruppo) ? r.al.gruppo : "Altro") === gr)]).filter(([, l]) => l.length);
+    const corpo = !L.compra.length && !L.forse.length && !L.prep.length && !L.casa.length
+      ? `<p class="muted small" style="margin:4px">Nel piano di questa settimana non c'è niente da comprare: pianifica i pasti in Settimana (o importa il piano di Claude).</p>`
+      : `<div class="lp-testa"><span class="small">${L.compra.length} da comprare${L.forse.length ? ` · ${L.forse.length} da controllare` : ""}${nPrezzi ? ` · <b>~${euro(tot)}</b> per ${nPrezzi} in offerta` : ""}</span>${daMettere.length ? `<button type="button" class="btn primario piccolo" id="lpTutto">🛒 Tutto in Spesa (${daMettere.length})</button>` : ""}</div>
+        ${gruppi.map(([gr, l]) => `<p class="sotto-gruppo">${esc(gr)}</p><div class="lista">${l.map(rigaC).join("")}</div>`).join("")}
+        ${L.forse.length ? `<p class="sotto-gruppo">Forse ce l'hai: controlla</p><div class="lista">${L.forse.map(rigaC).join("")}</div>` : ""}
+        ${L.prep.length ? `<p class="sotto-gruppo">Fatti in casa da rifare?</p><div class="lista">${L.prep.map(x => `<div class="riga"><div class="info"><div class="nome">${esc(x.nome)}</div><div class="sotto"><span>servono ${esc(x.serve)}</span><span class="muted">ne hai ${esc(x.ha)}</span></div></div>${x.ric && (x.ric.ingr || []).length ? `<button type="button" class="btn piccolo" data-lpr="${esc(x.ric.id)}">+ i suoi ingredienti</button>` : ""}</div>`).join("")}</div>` : ""}
+        ${L.casa.length ? `<p class="sotto-gruppo">🏡 Dai genitori questa settimana</p><div class="lista">${L.casa.map(r => `<div class="riga"><div class="info"><div class="nome">${esc(r.nome)}</div><div class="sotto">${r.q ? `<span>${esc(r.q)}</span>` : `<span class="tag casa">a occhio</span>`}</div></div><button type="button" class="btn piccolo" data-lpg="${esc(r.id)}">↺ Compro</button></div>`).join("")}</div>` : ""}
+        <p class="muted small" style="margin:8px 4px 0">Dai pasti ${L.da < oggiISO() ? "da oggi a sabato" : "della settimana"}: ricette con le porzioni extra, colazione e snack, meno quello che c'è in dispensa (vasetti × peso della confezione). La stima in € usa solo le offerte importate.</p>`;
+    return sezioneHtml("spesa:piano", `🗓 Dal piano · ${esc(etich)}`, `<div class="sett-nav lp-nav"><button class="freccia" id="lpPrima" aria-label="Settimana prima">‹</button><b>${L.off === 0 ? "questa settimana" : L.off === 1 ? "settimana prossima" : esc(etich)}</b><button class="freccia" id="lpDopo" aria-label="Settimana dopo">›</button></div>${corpo}`, sezioneAperta("spesa:piano", true, false), `<span class="sez-info">${L.compra.length ? `<span class="n">${L.compra.length}</span>` : ""}</span>`);
+  }
+  function collegaListaPiano(root) {
+    const box = $("#listaPiano", root); if (!box) return;
+    collegaSezioni(box, false);
+    const L = () => calcolaListaPiano();
+    const ridisegna = () => { const aperta = true; box.innerHTML = htmlListaPiano(); const d = $("details", box); if (d) d.open = aperta; collegaListaPiano(root); };
+    const pr = $("#lpPrima", box), dp = $("#lpDopo", box);
+    if (pr) pr.onclick = () => { settPianoOff = offsetListaPiano() - 1; ridisegna(); };
+    if (dp) dp.onclick = () => { settPianoOff = offsetListaPiano() + 1; ridisegna(); };
+    const metti = async r => store.collection("spesa_extra").add({ nome: testoSpesaPiano(r), fatto: false, creato: new Date().toISOString(), alimId: r.id, daPiano: calcolaListaPiano().da });
+    box.querySelectorAll("[data-lpm]").forEach(b => b.onclick = async () => { const l = L(), r = l.compra.concat(l.forse).find(x => x.id === b.dataset.lpm); if (!r) return; try { await metti(r); toast(`${r.nome}: in Spesa`); } catch (e) { errore(e); } });
+    const tutto = $("#lpTutto", box);
+    if (tutto) tutto.onclick = async () => { const l = L(), lista = l.compra.filter(r => !giaInSpesa(r.id, l.da)); tutto.disabled = true; try { for (const r of lista) await metti(r); toast(`${lista.length} in Spesa`); } catch (e) { errore(e); } };
+    box.querySelectorAll("[data-lpg]").forEach(b => b.onclick = async () => {
+      const l = L(), id = b.dataset.lpg, gen = l.cfg.genitori.includes(id) ? l.cfg.genitori.filter(x => x !== id) : l.cfg.genitori.concat(id);
+      configListaPiano = { settimana: l.da, genitori: gen };
+      try { await store.collection("config").doc("listaPiano").set(configListaPiano); } catch (e) { errore(e); }
+      ridisegna();
+    });
+    box.querySelectorAll("[data-lpr]").forEach(b => b.onclick = async () => {
+      const r = ricette.find(x => x.id === b.dataset.lpr); if (!r) return;
+      const da = calcolaListaPiano().da;
+      try {
+        for (const x of righeRicetta(r)) await store.collection("spesa_extra").add({ nome: `${x.nome}${x.occhio ? "" : " — " + (x.pz ? fmtPz(x.g) : fmtG(x.g))} (per ${r.nome})`, fatto: false, creato: new Date().toISOString(), alimId: x.x.alimId || null, daPiano: da, perRic: r.id });
+        toast(`Ingredienti di ${r.nome} in Spesa`);
+      } catch (e) { errore(e); }
+    });
+  }
+
   function renderSpesa() {
     const bassi = prodotti.filter(inSpesa).sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "it"));
     const daRifare = prep.filter(prepBassa).sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "it"));
     const aMano = extra.slice().sort((a, b) => (a.fatto === b.fatto ? (a.creato || "").localeCompare(b.creato || "") : a.fatto ? 1 : -1));
     view.innerHTML = `
       ${configPiano && configPiano.stimaSpesa != null ? `<div class="stima-spesa">🤖 Stima di Claude per la settimana dal ${esc(new Date(configPiano.settimana + "T12:00:00").toLocaleDateString("it-IT", { day: "numeric", month: "short" }))}: <b>~${nInt(configPiano.stimaSpesa)} €</b> <span class="muted">(budget 70–80 €)</span></div>` : ""}
+      <div id="listaPiano">${htmlListaPiano()}</div>
       <div id="offerte">${sezioneOfferte()}</div>
       <div class="due" style="grid-template-columns:1fr auto;margin:14px 0 6px">
         <input class="cerca" id="nuovoExtra" placeholder="Aggiungi qualcosa a mano…" autocomplete="off" style="margin:0">
@@ -3790,7 +3910,7 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
         <label class="riga"><input type="checkbox" data-extra="${x.id}" ${x.fatto ? "checked" : ""} style="width:20px;height:20px;accent-color:var(--acc)">
           <div class="info"><div class="nome" style="${x.fatto ? "text-decoration:line-through;opacity:.55" : ""}">${esc(x.nome)}</div></div></label>`).join("")}</div>
         ${aMano.some(x => x.fatto) ? `<div class="azioni"><button class="btn" id="pulisci">Togli quelli spuntati</button></div>` : ""}` : ""}
-      ${!bassi.length && !aMano.length && !daRifare.length ? `<div class="vuoto"><b>Niente da comprare</b>Qui finiscono da sole le basi quasi finite, più quello che aggiungi a mano.</div>` : ""}`;
+      ${!bassi.length && !aMano.length && !daRifare.length ? `<div class="vuoto"><b>Niente nella lista</b>Qui finiscono da sole le basi quasi finite, più quello che aggiungi a mano.</div>` : ""}`;
 
     const aggiungi = async () => {
       const inp = $("#nuovoExtra"); const nome = inp.value.trim(); if (!nome) return;
@@ -3798,6 +3918,7 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
     };
     $("#addExtra").onclick = aggiungi;
     collegaOfferte($("#offerte"));
+    collegaListaPiano(view);
     $("#nuovoExtra").onkeydown = e => { if (e.key === "Enter") aggiungi(); };
     view.querySelectorAll("[data-preso]").forEach(b => b.onclick = () => preso(b.dataset.preso));
     view.querySelectorAll("[data-rifatto]").forEach(b => b.onclick = () => rifatto(b.dataset.rifatto));
@@ -4318,7 +4439,7 @@ ${usati.length ? usati.join("; ") : "(nessuno)"}`;
     store = window.APStore.creaStore(sb, casa);
     $("#tabs").hidden = false; $("#btnImpostazioni").hidden = false;
     store.collection("prodotti").onSnapshot(r => { prodotti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); caricatiProdotti = true; migraConfezioni(); aggiornaVista(); }, errore);
-    store.collection("config").onSnapshot(r => { config = {}; routine = {}; configStime = null; configObiettivi = null; configPersone = null; r.docs.forEach(d => { if (d.id === "persone") configPersone = d.data(); if (d.id === "porzioni") config = d.data(); if (d.id === "stime") configStime = d.data(); if (d.id === "obiettivi") configObiettivi = d.data(); if (d.id === "routine") routine = d.data(); if (d.id === "ricette") configRicette = d.data(); if (d.id === "migrazioni") configMigrazioni = d.data(); if (d.id === "piano") configPiano = d.data(); if (d.id === "sapori") configSapori = d.data(); if (d.id === "giro") configGiro = d.data(); }); caricataConfig = true; migraUova(); migraConfezioni(); assicuraPromGiro(); aggiornaVista(); }, errore);
+    store.collection("config").onSnapshot(r => { config = {}; routine = {}; configStime = null; configObiettivi = null; configPersone = null; r.docs.forEach(d => { if (d.id === "persone") configPersone = d.data(); if (d.id === "porzioni") config = d.data(); if (d.id === "stime") configStime = d.data(); if (d.id === "obiettivi") configObiettivi = d.data(); if (d.id === "routine") routine = d.data(); if (d.id === "ricette") configRicette = d.data(); if (d.id === "migrazioni") configMigrazioni = d.data(); if (d.id === "piano") configPiano = d.data(); if (d.id === "sapori") configSapori = d.data(); if (d.id === "giro") configGiro = d.data(); if (d.id === "listaPiano") configListaPiano = d.data(); }); caricataConfig = true; migraUova(); migraConfezioni(); assicuraPromGiro(); aggiornaVista(); }, errore);
     store.collection("ricette").onSnapshot(r => { ricette = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("varianti").onSnapshot(r => { varianti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("promemoria").onSnapshot(r => { prom = r.docs.map(d => Object.assign({ id: d.id }, d.data())); caricatiProm = true; assicuraPromGiro(); aggiornaVista(); }, errore);

@@ -546,3 +546,11 @@ details.sezione > .lista, details.sezione > p + .lista { margin-top: 6px; }
 #viIngr .riga.spuntato .sotto { opacity: .5; }
 .spunta-ingr { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--oliva); display: grid; place-items: center; font-size: .8rem; color: var(--crema); }
 .riga.spuntato .spunta-ingr { background: var(--oliva); }
+
+/* v0.33.0 — lista della spesa dal piano */
+#listaPiano { margin-bottom: 12px; }
+.lp-nav { margin: 4px 0 8px; }
+.lp-testa { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 0 4px 6px; }
+.lp-azioni { display: flex; align-items: center; gap: 4px; flex: none; }
+.casa-btn { padding: 6px 8px; }
+.tag.ok-tag { background: #E6ECDF; color: var(--oliva); }
