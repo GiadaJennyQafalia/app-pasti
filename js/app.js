@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.24.2";
+  const VERSIONE_APP = "0.25.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -178,7 +178,7 @@
   function nomeRic(id, riserva) { const r = ricette.find(y => y.id === id); return r ? r.nome : (riserva || "ricetta eliminata"); }
   function nomePiatto(x) {
     if (x.tipo === "ric") return nomeRic(x.ricId, x.nome);
-    if (x.tipo === "avanzo") return "Avanzo: " + (x.ricId ? nomeRic(x.ricId, x.nome) : x.nome);
+    if (x.tipo === "avanzo") return (x.freezer ? "Dal freezer: " : "Avanzo: ") + (x.freezer ? x.nome : x.ricId ? nomeRic(x.ricId, x.nome) : x.nome);
     return x.nome || "";
   }
   const nomeCella = piatti => piatti.map(nomePiatto).filter(Boolean).join(" + ");
@@ -242,7 +242,7 @@
       const nota = Array.isArray(c[pasto + "_piatti"]) || !c[pasto + "_da"] ? c["nota_" + pasto] || "" : "";
       const ip = ipotesi(iso, pasto);
       const extra = piatti.reduce((t, x) => t + extraDi(x), 0);
-      const icone = piatti.map(x => x.tipo === "ric" ? "🍽" + (x.ingr ? "✏️" : "") : x.tipo === "stima" ? (STIME_BASE[x.stima] || { icona: "≈" }).icona : x.tipo === "avanzo" ? "↩" : "").join("");
+      const icone = piatti.map(x => x.tipo === "ric" ? "🍽" + (x.ingr ? "✏️" : "") : x.tipo === "stima" ? (STIME_BASE[x.stima] || { icona: "≈" }).icona : x.tipo === "avanzo" ? (x.freezer ? "❄️" : "↩") : "").join("");
       const unico = piatti.length === 1 && (piatti[0].tipo === "ric" || piatti[0].tipo === "avanzo") ? ` G${piatti[0].pG} F${piatti[0].pF}` : "";
       const sotto = icone || extra ? `<span class="nota">${icone}${unico}${extra ? ` · +${extra} ${extra === 1 ? "avanzo" : "avanzi"}` : ""}</span>` : "";
       const testo = v ? esc(v) + sotto : ip ? `<span class="ipotesi">${esc(ip)}</span>` : `<span class="vuota">+</span>`;
@@ -266,7 +266,7 @@
         <button id="sDopo" aria-label="Settimana dopo">›</button>
       </div>
       <div class="interruttore" id="sVista"><button data-v="principali">Pranzo · Cena</button><button data-v="fissi">Colazione · Snack</button></div>
-      <button class="btn claude-sett" id="sClaude">🤖 Prepara la settimana con Claude</button>
+      <div class="claude-sett"><button class="btn" id="sClaude">🤖 Prepara con Claude</button><button class="btn" id="sImporta">📥 Importa piano</button></div>
       <div class="tabella">
         <div class="th"></div>${principali ? `<div class="th">Pranzo</div><div class="th">Cena</div>` : `<div class="th">Colazione</div><div class="th">Snack</div>`}
         ${giorni.map((d, i) => { const iso = isoData(d); return `
@@ -279,6 +279,7 @@
         <button id="rPrep"><b>${nRifare}</b>da rifare in casa</button>
       </div>`;
     $("#sClaude").onclick = preparaConClaude;
+    $("#sImporta").onclick = importaPiano;
     $("#sPrima").onclick = () => { inizioVisto = piuGiorni(inizioVisto, -7); renderSettimana(); };
     $("#sDopo").onclick = () => { inizioVisto = piuGiorni(inizioVisto, 7); renderSettimana(); };
     const so = $("#sOggi"); if (so) so.onclick = () => { inizioVisto = null; renderSettimana(); };
@@ -458,6 +459,8 @@
             ic = "🍽"; sotto = `<span>Giada ${x.pG} · Francesco ${x.pF}</span>${extraDi(x) ? `<span class="tag">+${extraDi(x)} ${extraDi(x) === 1 ? "avanzo" : "avanzi"}</span>` : ""}${x.ingr ? `<span class="tag casa">✏️ modificata</span>` : ""}${kG ? `<span>≈ ${Math.round(kG)} · ${Math.round(kF)} kcal a porzione</span>` : ""}`;
           } else if (x.tipo === "stima") {
             ic = (S[x.stima] || {}).icona || "≈"; sotto = `<span>stima ≈ Giada ${Math.round((x.G || {}).kcal || 0)} · Francesco ${Math.round((x.F || {}).kcal || 0)} kcal</span>`;
+          } else if (x.tipo === "avanzo" && x.freezer) {
+            ic = "❄️"; sotto = `<span>Giada ${x.pG} · Francesco ${x.pF}</span><span>dal freezer: se lo togli, le porzioni tornano nel freezer</span>`;
           } else if (x.tipo === "avanzo") {
             const [dIso, dPasto] = String(x.da || "").split("|");
             ic = "↩"; sotto = `<span>Giada ${x.pG} · Francesco ${x.pF}</span>${dIso ? `<span>${dPasto === "pranzo" ? "dal pranzo" : "dalla cena"} di ${esc(giornoBreve(dIso))}</span>` : ""}`;
@@ -474,7 +477,7 @@
         $("#rGiorno", s).hidden = destDi(iso, pasto).dest !== "giorno";
         s.querySelectorAll("[data-pi]").forEach(b => b.onclick = () => {
           const i = Number(b.dataset.pi), x = piatti[i];
-          if (x.tipo === "avanzo") { const [dIso, dPasto] = String(x.da || "").split("|"); if (dIso) { chiudi(); riapriPasto(dIso, dPasto); } return; }
+          if (x.tipo === "avanzo") { if (x.freezer) return; const [dIso, dPasto] = String(x.da || "").split("|"); if (dIso) { chiudi(); riapriPasto(dIso, dPasto); } return; }
           chiudi();
           setTimeout(() => {
             if (x.tipo === "ric") { const r = ricette.find(y => y.id === x.ricId); if (r) formRicettaPasto(iso, pasto, r, i); else formTestoPasto(iso, pasto, null); }
@@ -483,7 +486,14 @@
           }, 60);
         });
         s.querySelectorAll("[data-pda]").forEach(b => b.onclick = () => { const [dIso, dPasto] = String(piatti[Number(b.dataset.pda)].da).split("|"); chiudi(); riapriPasto(dIso, dPasto); });
-        s.querySelectorAll("[data-pvia]").forEach(b => b.onclick = () => { const l = copiaPiatti(); l.splice(Number(b.dataset.pvia), 1); salva(l); });
+        s.querySelectorAll("[data-pvia]").forEach(b => b.onclick = async () => {
+          const l = copiaPiatti(), via = l.splice(Number(b.dataset.pvia), 1)[0];
+          if (via && via.tipo === "avanzo" && via.freezer) {   // le porzioni tornano nel freezer
+            const pr = prep.find(y => y.id === via.prepId);
+            if (pr) { const prima = Number(pr.qta) || 0, dopo = prima + (Number(via.pG) || 0) + (Number(via.pF) || 0); try { await store.collection("preparazioni").doc(pr.id).update({ qta: dopo }); registra({ tipo: "aggiunto", separato: true, prodId: pr.id, prep: true, nome: pr.nome, da: prima, a: dopo, unita: pr.unita || "" }); toast("Porzioni rimesse nel freezer"); } catch (e) { errore(e); } }
+          }
+          salva(l);
+        });
       };
       disegna();
       const st = destDi(iso, pasto);
@@ -949,7 +959,7 @@
   }
 
   /* Una volta sola (v0.24.2): le uova del catalogo diventano usabili a pezzi, 1 uovo ≈ 50 g */
-  let caricatiAlimenti = false, caricataConfig = false, configMigrazioni = null, migrazioneUova = false;
+  let caricatiAlimenti = false, caricataConfig = false, configMigrazioni = null, migrazioneUova = false, configPiano = null;
   async function migraUova() {
     if (!caricatiAlimenti || !caricataConfig || migrazioneUova || (configMigrazioni || {}).uovaPezzo) return;
     migrazioneUova = true;
@@ -2620,10 +2630,11 @@ FORMATO DELLA RISPOSTA (dopo le mie risposte)
 #PIANO
 dom cena: Lasagne | G1 F1 | avanzi G1 F1
 lun cena: Curry di ceci | G1 F1 | avanzi G1 F1
-mar pranzo: dal freezer: Gulash | G1 F1
-mar cena: Pollo al forno + Insalata mista | G1 F1 | avanzi G1 F1
-mer pranzo: veloce: Couscous con verdure | G1 F1
-mer cena: Minestrone | G1 F1
+mar cena: Minestrone | G1 F1
+mer pranzo: dal freezer: Gulash | G1 F1
+mer cena: Pollo al forno + Insalata mista | G1 F1 | avanzi G1 F1
+gio cena: Polpette al sugo | G1 F1
+ven pranzo: veloce: Couscous con verdure | G1 F1
 ven cena: Orata al forno + Patate | G1 F1
 sab pranzo: libero: panini per la passeggiata
 sab cena: pizza
@@ -2636,6 +2647,164 @@ RICETTE NUOVE (al massimo 2, dopo il piano): categorie, etichette, alimenti del 
 ${testoPerClaude().split("\n").slice(2).join("\n")}`;
   }
   const preparaConClaude = () => copiaTestoClaude(testoSettimanaPerClaude(inizioVisto || inizioSettimana(new Date())), "Copiato: incollalo in una chat con Claude e rispondi alle sue domande");
+
+  /* ---------- IMPORTA PIANO DA CLAUDE (#PIANO … #FINE) ----------
+     Righe "dom cena: Lasagne + Insalata | G1 F1 | avanzi G1 F1", parole speciali: dal freezer:, veloce:, libero:, pizza, fuori:, asporto:.
+     Prima si importano le eventuali #RICETTA nuove, poi anteprima del piano, poi salvataggio (avanzi da soli, freezer scalato,
+     promemoria "Scongela" la sera prima). La "STIMA SPESA" va in config/piano e si vede in Spesa. */
+  let testoPianoSospeso = "";
+  const GIORNI_IDX = { dom: 0, lun: 1, mar: 2, mer: 3, gio: 4, ven: 5, sab: 6 };
+  const porzDa = s => { const m = String(s).replace(",", ".").match(/G\s*(\d+(?:\.\d+)?)\s*[·,;/ ]*\s*F\s*(\d+(?:\.\d+)?)/i); return m ? [Number(m[1]), Number(m[2])] : null; };
+  function leggiPianoClaude(testo) {
+    const t = String(testo || "").replace(/\r/g, "").replace(/[*`]/g, "");
+    const blocco = /#\s*PIANO/i.test(t) ? t.split(/#\s*PIANO/i)[1].split(/#\s*FINE/i)[0] : t.split(/#\s*RICETTA/i)[0];
+    const righe = [];
+    blocco.split("\n").forEach(r => {
+      const m = r.trim().replace(/^[-•–]\s*/, "").match(/^(dom|lun|mar|mer|gio|ven|sab)[a-zàèéìòù]*\.?\s+(pranzo|cena)\s*:\s*(.+)$/i);
+      if (!m) return;
+      const parti = m[3].split("|").map(x => x.trim()).filter(Boolean);
+      const riga = { giorno: GIORNI_IDX[m[1].toLowerCase()], pasto: m[2].toLowerCase(), pG: 1, pF: 1, extraG: 0, extraF: 0, voci: [] };
+      parti.slice(1).forEach(x => {
+        const pp = porzDa(x); if (!pp) return;
+        if (/avanz/i.test(x)) { riga.extraG = pp[0]; riga.extraF = pp[1]; } else { riga.pG = pp[0]; riga.pF = pp[1]; }
+      });
+      const s0 = parti[0] || "", sl = s0.toLowerCase(), resto = re => (s0.match(re) || [])[1] || "";
+      if (/^pizza\b/.test(sl)) riga.voci.push({ tipo: "stima", stima: "pizza", nome: s0.replace(/^pizza\s*:?\s*/i, "") || "Pizza" });
+      else if (/^fuori\b/.test(sl)) riga.voci.push({ tipo: "stima", stima: "fuori", nome: resto(/^fuori\s*:?\s*(.*)$/i).trim() || "Cena fuori" });
+      else if (/^asporto\b/.test(sl)) riga.voci.push({ tipo: "stima", stima: "asporto", nome: resto(/^asporto\s*:?\s*(.*)$/i).trim() || "Asporto" });
+      else if (/^libero\b/.test(sl)) riga.voci.push({ tipo: "stima", stima: "libero", nome: resto(/^libero\s*:?\s*(.*)$/i).trim() || "Pasto libero" });
+      else if (/^dal freezer\b/.test(sl)) riga.voci.push({ tipo: "freezer", nome: resto(/^dal freezer\s*:?\s*(.*)$/i).trim() });
+      else {
+        const veloce = /^veloce\b/.test(sl);
+        (veloce ? resto(/^veloce\s*:?\s*(.*)$/i) : s0).split(/\s\+\s/).map(x => x.trim()).filter(Boolean).forEach(n => riga.voci.push({ tipo: "ric", nome: n, veloce }));
+      }
+      if (riga.voci.length) righe.push(riga);
+    });
+    const ms = t.match(/STIMA SPESA\s*:?\s*~?\s*(\d+(?:[.,]\d+)?)/i);
+    return { righe, stima: ms ? Number(ms[1].replace(",", ".")) : null };
+  }
+  /* Ricetta per nome: esatta → "auto", parole in comune ≥ 60% → "proposto" */
+  function cercaRicettaNome(nome) {
+    const piatti = ricette.filter(r => r.tipo !== "preparazione"), n = normNome(nome);
+    const es = piatti.find(r => normNome(r.nome) === n); if (es) return { r: es, modo: "auto" };
+    const parole = s => normNome(s).split(/[^a-z0-9àèéìòù]+/).filter(w => w.length > 2);
+    const pn = parole(nome); if (!pn.length) return null;
+    let best = null, punti = 0;
+    piatti.forEach(r => { const pr = parole(r.nome); if (!pr.length) return; const comuni = pn.filter(w => pr.some(x => x.startsWith(w.slice(0, 5)) || w.startsWith(x.slice(0, 5)))).length; const k = comuni / Math.max(pn.length, pr.length); if (k > punti) { punti = k; best = r; } });
+    return best && punti >= 0.6 ? { r: best, modo: "proposto" } : null;
+  }
+  const prontoDi = nome => prep.find(x => /^Pranzo pronto:/i.test(x.nome) && normNome(x.nome.replace(/^Pranzo pronto:\s*/i, "")) === normNome(nome));
+  /* Scelta iniziale per ogni voce della riga */
+  function sceltaVoce(v) {
+    if (v.tipo === "stima") return { tipo: "stima", stima: v.stima, nome: v.nome, modo: "auto" };
+    if (v.tipo === "freezer") {
+      const p = prontoDi(v.nome), rc = cercaRicettaNome(v.nome);
+      return p ? { tipo: "freezer", prepId: p.id, ricId: rc ? rc.r.id : null, nome: v.nome, modo: "auto" } : { tipo: "stima", stima: "libero", nome: v.nome + " (dal freezer)", modo: "nuovo", nota: "non trovato tra i pranzi pronti" };
+    }
+    const rc = cercaRicettaNome(v.nome);
+    return rc ? { tipo: "ric", ricId: rc.r.id, nome: v.nome, modo: rc.modo } : { tipo: "stima", stima: "libero", nome: v.nome, modo: "nuovo", nota: v.veloce ? "pranzo veloce" : "ricetta non trovata" };
+  }
+
+  function importaPiano() {
+    const inizio = inizioVisto || inizioSettimana(new Date());
+    const fmt = d => d.toLocaleDateString("it-IT", { day: "numeric", month: "short" });
+    apriScheda(`<h3>Importa piano</h3>
+      <p class="muted small" style="margin:-6px 0 8px">Settimana <b>${fmt(inizio)} – ${fmt(piuGiorni(inizio, 6))}</b>: "dom" è la sua domenica, "sab" il suo sabato. Incolla tutta la risposta di Claude (#PIANO ed eventuali #RICETTA nuove).</p>
+      <textarea id="ipTesto" rows="10" placeholder="#PIANO&#10;dom cena: …&#10;#FINE">${esc(testoPianoSospeso)}</textarea>
+      <p class="muted small" id="ipMsg" style="margin:6px 2px 0"></p>
+      <div class="azioni"><button class="btn" id="ipAnnulla">Annulla</button><button class="btn primario" id="ipLeggi">Leggi</button></div>`, (s, chiudi) => {
+      $("#ipAnnulla", s).onclick = chiudi;
+      $("#ipLeggi", s).onclick = () => {
+        const testo = $("#ipTesto", s).value; testoPianoSospeso = testo;
+        const piano = leggiPianoClaude(testo);
+        if (!piano.righe.length) { $("#ipMsg", s).textContent = "Non trovo il piano: servono righe come “dom cena: Lasagne | G1 F1”, meglio tra #PIANO e #FINE."; return; }
+        const nuove = /#\s*RICETTA/i.test(testo) ? leggiRicetteClaude(testo).filter(r => !ricette.some(x => normNome(x.nome) === normNome(r.nome))) : [];
+        chiudi();
+        const avanti = () => setTimeout(() => anteprimaPiano(piano, inizio), 150);
+        if (nuove.length) { toast(`Prima ${nuove.length === 1 ? "la ricetta nuova" : "le " + nuove.length + " ricette nuove"}, poi il piano`); setTimeout(() => abbinaIngredienti(nuove, 0, avanti), 60); }
+        else avanti();
+      };
+    });
+  }
+
+  function anteprimaPiano(piano, inizio) {
+    const righe = piano.righe.slice().sort((a, b) => a.giorno - b.giorno || (a.pasto === "pranzo" ? -1 : 1));
+    const scelte = righe.map(r => r.voci.map(sceltaVoce));
+    const iso = r => isoData(piuGiorni(inizio, r.giorno));
+    const giaSegnato = r => piattiDi(iso(r), r.pasto).some(x => x.tipo !== "avanzo");
+    const tieni = righe.map(giaSegnato);   // true = tieni il tuo (predefinito se il pasto è già segnato)
+    const S = stimeConfig();
+    apriScheda(`<h3>Piano da Claude</h3>
+      ${piano.stima != null ? `<p class="small" style="margin:-6px 2px 8px">Stima spesa di Claude: <b>~${nInt(piano.stima)} €</b></p>` : ""}
+      <p class="muted small" style="margin:0 2px 8px">Verde = ricetta trovata · giallo = da confermare · rosa = non trovata (diventa una stima 🥪 Pasto libero). "Cambia" per scegliere tu.</p>
+      <div id="apLista"></div>
+      <div class="azioni"><button class="btn" id="apAnnulla">Annulla</button><button class="btn primario" id="apOk">Importa</button></div>`, (s, chiudi) => {
+      const disegna = () => {
+        $("#apLista", s).innerHTML = righe.map((r, i) => {
+          const d = piuGiorni(inizio, r.giorno), gia = giaSegnato(r);
+          const testa = `<p class="sotto-gruppo">${GIORNI[r.giorno]} ${d.getDate()} · ${r.pasto}${r.extraG || r.extraF ? ` · avanzi G${r.extraG} F${r.extraF} → pranzo di domani` : ""}</p>`;
+          const conflitto = gia ? `<div class="ab-riga forse"><div class="ab-testo small">Già segnato: <b>${esc(nomeCella(piattiDi(iso(r), r.pasto).filter(x => x.tipo !== "avanzo")))}</b></div>
+            <div class="scelta" data-tieni="${i}" style="margin-top:6px"><button type="button" data-v="tieni">Tieni il tuo</button><button type="button" data-v="sost">Sostituisci</button></div></div>` : "";
+          const voci = scelte[i].map((c, j) => {
+            const desc = c.tipo === "ric" ? `🍽 ${esc(nomeRic(c.ricId))}${normNome(nomeRic(c.ricId)) !== normNome(c.nome) ? ` <span class="muted">(Claude: ${esc(c.nome)})</span>` : ""}`
+              : c.tipo === "freezer" ? `❄️ Dal freezer: ${esc(c.nome)}` : c.tipo === "testo" ? `✍️ ${esc(c.nome)}` : `${(S[c.stima] || {}).icona || "≈"} ${esc(c.nome)} <span class="muted">(stima)</span>`;
+            const porz = c.tipo === "ric" || c.tipo === "freezer" ? ` · G${r.pG} F${r.pF}` : "";
+            return `<div class="ab-riga ${c.modo === "auto" ? "ok" : c.modo === "proposto" ? "forse" : "nuovo"}${gia && tieni[i] ? " spento" : ""}"><div class="ab-testo">${desc}<span class="small">${porz}</span>${c.nota ? `<div class="small muted">${esc(c.nota)}</div>` : ""}</div>
+              <div class="ab-azioni"><button type="button" class="btn piccolo" data-apc="${i}|${j}">Cambia</button></div></div>`;
+          }).join("");
+          return testa + conflitto + voci;
+        }).join("");
+        s.querySelectorAll("[data-tieni]").forEach(el => { const i = Number(el.dataset.tieni); scelta(el, tieni[i] ? "tieni" : "sost", v => { tieni[i] = v === "tieni"; disegna(); }); });
+        s.querySelectorAll("[data-apc]").forEach(b => b.onclick = () => { const [i, j] = b.dataset.apc.split("|").map(Number); cambiaVocePiano(scelte[i][j], () => disegna()); });
+      };
+      disegna();
+      $("#apAnnulla", s).onclick = chiudi;
+      $("#apOk", s).onclick = async () => {
+        const b = $("#apOk", s); b.disabled = true; b.textContent = "Importo…";
+        try {
+          let n = 0;
+          for (let i = 0; i < righe.length; i++) {
+            const r = righe[i]; if (giaSegnato(r) && tieni[i]) continue;
+            const g = iso(r), primaAvanzi = piattiDi(g, r.pasto).filter(x => x.tipo === "avanzo");
+            const nuovi = scelte[i].map(c => {
+              if (c.tipo === "ric") return { tipo: "ric", ricId: c.ricId, ingr: null, pG: r.pG, pF: r.pF, extraG: r.extraG, extraF: r.extraF };
+              if (c.tipo === "freezer") return { tipo: "avanzo", freezer: true, prepId: c.prepId, ricId: c.ricId || null, ingr: null, nome: c.nome, pG: r.pG, pF: r.pF, da: null };
+              if (c.tipo === "testo") return { tipo: "testo", nome: c.nome };
+              const p = S[c.stima] || S.libero; return { tipo: "stima", stima: c.stima in S ? c.stima : "libero", nome: c.nome, G: Object.assign({}, p.G), F: Object.assign({}, p.F) };
+            });
+            await salvaPasto(g, r.pasto, JSON.parse(JSON.stringify(primaAvanzi)).concat(nuovi), { dest: "domani", destGiorno: isoData(piuGiorni(new Date(g + "T12:00:00"), 1)), destPasto: "pranzo" });
+            for (const c of scelte[i].filter(c => c.tipo === "freezer")) {
+              const p = prep.find(x => x.id === c.prepId); if (!p) continue;
+              const prima = Number(p.qta) || 0, dopo = Math.max(0, prima - (r.pG + r.pF));
+              await store.collection("preparazioni").doc(p.id).update({ qta: dopo });
+              registra({ tipo: tipoCambio(prima, dopo, false) || "usato", separato: true, prodId: p.id, prep: true, nome: p.nome, da: prima, a: dopo, unita: p.unita || "" });
+              const sera = new Date(g + "T20:00:00"); sera.setDate(sera.getDate() - 1);
+              await salvaPromemoria({ tipo: "scongela", cosa: c.nome, ts: sera.getTime(), pasto: g + "|" + r.pasto });
+            }
+            n++;
+          }
+          if (piano.stima != null) await store.collection("config").doc("piano").set({ stimaSpesa: piano.stima, settimana: isoData(inizio), importato: new Date().toISOString() });
+          testoPianoSospeso = "";
+          chiudi(); toast(`Piano importato: ${n} ${n === 1 ? "pasto" : "pasti"}`);
+        } catch (e) { b.disabled = false; b.textContent = "Importa"; errore(e); }
+      };
+    });
+  }
+  function cambiaVocePiano(c, poi) {
+    const S = stimeConfig();
+    apriScheda(`<h3 style="text-transform:none">${esc(c.nome)}</h3>
+      <div class="lista" style="box-shadow:none;background:#F6F1E8">
+        <div class="riga"><div class="info"><button class="apri" id="cvRic"><div class="nome">🍽 Scegli una ricetta</div></button></div></div>
+        ${Object.entries(S).map(([k, v]) => `<div class="riga"><div class="info"><button class="apri" data-cvs="${k}"><div class="nome">${v.icona} ${esc(v.nome)} (stima)</div></button></div></div>`).join("")}
+        <div class="riga"><div class="info"><button class="apri" id="cvTesto"><div class="nome">✍️ Scritto a mano (non conta nei macro)</div></button></div></div>
+      </div>
+      <div class="azioni"><button class="btn" id="cvAnnulla">Annulla</button></div>`, (s, chiudi) => {
+      $("#cvAnnulla", s).onclick = chiudi;
+      $("#cvRic", s).onclick = () => { chiudi(); setTimeout(() => sceltaRicetta(r => { Object.assign(c, { tipo: "ric", ricId: r.id, modo: "auto", nota: "" }); poi(); }), 60); };
+      s.querySelectorAll("[data-cvs]").forEach(b => b.onclick = () => { Object.assign(c, { tipo: "stima", stima: b.dataset.cvs, modo: "auto", nota: "" }); chiudi(); poi(); });
+      $("#cvTesto", s).onclick = () => { Object.assign(c, { tipo: "testo", modo: "auto", nota: "" }); chiudi(); poi(); };
+    });
+  }
 
   async function copiaPerClaude() {
     const t = testoPerClaude();
@@ -2732,8 +2901,8 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
   }
 
   /* Per ogni ricetta letta: abbina gli ingredienti al catalogo, poi apre la scheda ricetta precompilata */
-  function abbinaIngredienti(lette, indice) {
-    const r = lette[indice]; if (!r) return;
+  function abbinaIngredienti(lette, indice, onFine = null) {
+    const r = lette[indice]; if (!r) { if (onFine) onFine(); return; }
     const scelte = r.ingr.map(x => {
       const esatto = alimentiPiuPrep().find(a => normNome(a.nome) === normNome(x.nome) || (a.prep && normNome(a.nome.replace(" (fatto in casa)", "")) === normNome(x.nome)));
       if (esatto) return { alimId: esatto.id, modo: "auto" };
@@ -2764,7 +2933,7 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
         formAlimento(null, { nome: x.nome, prefill: { nome: x.nome, kcal: nv.kcal, p: nv.p, c: nv.c, g: nv.g, gruppo: nv.gruppo, fonte: x.nuovo ? "claude" : "" }, onSalvato: al => { scelte[i] = { alimId: al.id, modo: "auto" }; disegna(); } });
       };
       disegna();
-      $("#abAnnulla", s).onclick = chiudi;
+      $("#abAnnulla", s).onclick = () => { chiudi(); if (onFine) onFine(); };
       $("#abAvanti", s).onclick = () => {
         const mancanti = scelte.map((c, i) => c.alimId ? -1 : i).filter(i => i >= 0);
         if (mancanti.length) { toast(`Prima crea o abbina: ${mancanti.map(i => r.ingr[i].nome).join(", ")}`); return; }
@@ -2783,7 +2952,7 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
             return Object.assign({ alimId: scelte[i].alimId, g: x.pz && !pz ? null : x.g, occhio: x.occhio && !(al && al.prep) }, pz ? { pz: true } : {});
           }), passaggi: r.passaggi, abbinamenti: r.abbinamenti, note: r.note, voto: 0 };
         chiudi();
-        const apri = () => formRicetta(dati, false, () => { if (lette[indice + 1]) setTimeout(() => abbinaIngredienti(lette, indice + 1), 80); });
+        const apri = () => formRicetta(dati, false, () => { if (lette[indice + 1]) setTimeout(() => abbinaIngredienti(lette, indice + 1, onFine), 80); else if (onFine) onFine(); });
         if (cfgCambiata) salvaConfigRicette(cfg).then(apri, errore); else setTimeout(apri, 60);
         if (r.categoria && !cat.catId) toast(`Categoria “${r.categoria}” non trovata: sceglila tu`);
       };
@@ -2940,6 +3109,7 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
     const daRifare = prep.filter(prepBassa).sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "it"));
     const aMano = extra.slice().sort((a, b) => (a.fatto === b.fatto ? (a.creato || "").localeCompare(b.creato || "") : a.fatto ? 1 : -1));
     view.innerHTML = `
+      ${configPiano && configPiano.stimaSpesa != null ? `<div class="stima-spesa">🤖 Stima di Claude per la settimana dal ${esc(new Date(configPiano.settimana + "T12:00:00").toLocaleDateString("it-IT", { day: "numeric", month: "short" }))}: <b>~${nInt(configPiano.stimaSpesa)} €</b> <span class="muted">(budget 70–80 €)</span></div>` : ""}
       <div id="offerte">${sezioneOfferte()}</div>
       <div class="due" style="grid-template-columns:1fr auto;margin:14px 0 6px">
         <input class="cerca" id="nuovoExtra" placeholder="Aggiungi qualcosa a mano…" autocomplete="off" style="margin:0">
@@ -3160,7 +3330,7 @@ ${testoPerClaude().split("\n").slice(2).join("\n")}`;
     store = window.APStore.creaStore(sb, casa);
     $("#tabs").hidden = false; $("#btnImpostazioni").hidden = false;
     store.collection("prodotti").onSnapshot(r => { prodotti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
-    store.collection("config").onSnapshot(r => { config = {}; routine = {}; configStime = null; configObiettivi = null; configPersone = null; r.docs.forEach(d => { if (d.id === "persone") configPersone = d.data(); if (d.id === "porzioni") config = d.data(); if (d.id === "stime") configStime = d.data(); if (d.id === "obiettivi") configObiettivi = d.data(); if (d.id === "routine") routine = d.data(); if (d.id === "ricette") configRicette = d.data(); if (d.id === "migrazioni") configMigrazioni = d.data(); }); caricataConfig = true; migraUova(); aggiornaVista(); }, errore);
+    store.collection("config").onSnapshot(r => { config = {}; routine = {}; configStime = null; configObiettivi = null; configPersone = null; r.docs.forEach(d => { if (d.id === "persone") configPersone = d.data(); if (d.id === "porzioni") config = d.data(); if (d.id === "stime") configStime = d.data(); if (d.id === "obiettivi") configObiettivi = d.data(); if (d.id === "routine") routine = d.data(); if (d.id === "ricette") configRicette = d.data(); if (d.id === "migrazioni") configMigrazioni = d.data(); if (d.id === "piano") configPiano = d.data(); }); caricataConfig = true; migraUova(); aggiornaVista(); }, errore);
     store.collection("ricette").onSnapshot(r => { ricette = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("varianti").onSnapshot(r => { varianti = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);
     store.collection("promemoria").onSnapshot(r => { prom = r.docs.map(d => Object.assign({ id: d.id }, d.data())); aggiornaVista(); }, errore);

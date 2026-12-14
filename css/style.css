@@ -424,4 +424,9 @@ details.sezione > .lista, details.sezione > p + .lista { margin-top: 6px; }
 .storico-el { margin: -6px 2px 12px; }
 
 /* v0.24.0 · prepara con Claude */
-.btn.claude-sett { width: 100%; margin: 8px 0 4px; background: var(--card); }
+.claude-sett { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 4px; }
+.claude-sett .btn { background: var(--card); padding-left: 6px; padding-right: 6px; }
+
+/* v0.25.0 · importa piano */
+.ab-riga.spento { opacity: .45; }
+.stima-spesa { background: var(--card); border-radius: 16px; padding: 10px 14px; margin-bottom: 10px; font-size: .92rem; }
