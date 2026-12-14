@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.31.0";
+  const VERSIONE_APP = "0.32.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -2676,9 +2676,8 @@ ${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}`;
       ${prepR ? `<p class="small" style="margin:0 0 8px">🧺 Preparazione · rende ${[vp.pezzi ? vp.pezzi + " pezzi" : "", vp.peso ? vp.peso + " g" : ""].filter(Boolean).join(" · ")}</p>` : ""}
       <div class="macro-box">${prepR ? htmlValoriPrep(vp) : `<div><span>Giada</span>${macroTesto(mG)}</div><div><span>Francesco</span>${macroTesto(mF)}</div>`}
         ${mG.mancanti ? `<p class="muted small" style="margin:4px 0 0">${mG.mancanti} ingredient${mG.mancanti === 1 ? "e" : "i"} senza grammi o senza valori: non contano nel totale.</p>` : ""}</div>
-      <h2 class="gruppo">Ingredienti <span class="muted small" style="text-transform:none;font-family:inherit">${prepR ? "tutta la ricetta" : "a porzione"}</span></h2>
-      <div class="lista" style="box-shadow:none;background:#F6F1E8">${righe.map(x => `<div class="riga"><div class="info"><div class="nome" style="white-space:normal">${esc(x.nome)}${x.x.nota ? ` <span class="muted small">${esc(x.x.nota)}</span>` : ""}</div>
-        <div class="sotto">${x.occhio ? `<span class="tag casa">a occhio${x.g ? ` · ~${x.g} g` : ""}</span>` : prepR ? `<span class="tag">${x.g} ${x.pz ? "pz" : "g"}</span>` : `<span class="tag">G ${String(x.g).replace(".", ",")} ${x.pz ? "pz" : "g"}${circaPz(x.al, x.g, x.pz)}</span><span class="tag casa">F ${String(x.gF).replace(".", ",")} ${x.pz ? "pz" : "g"}${circaPz(x.al, x.gF, x.pz)}</span>`}</div></div></div>`).join("") || `<div class="riga muted">Nessun ingrediente</div>`}</div>
+      <div class="ingr-testa"><h2 class="gruppo">Ingredienti</h2>${prepR ? "" : `<div class="scelta mini" id="viVista"><button type="button" data-v="cucinare">Da cucinare</button><button type="button" data-v="porzione">A porzione</button></div>`}</div>
+      <div id="viIngr"></div>
       ${(r.passaggi || []).length ? `<h2 class="gruppo">Procedimento</h2><ol class="passi">${r.passaggi.map(p => `<li>${esc(p)}</li>`).join("")}</ol>` : ""}
       ${r.abbinamenti ? `<h2 class="gruppo">Possibili abbinamenti</h2><p style="white-space:pre-wrap;margin:0">${esc(r.abbinamenti)}</p>` : ""}
       ${r.note ? `<h2 class="gruppo">Note</h2><p style="white-space:pre-wrap;margin:0">${esc(r.note)}</p>` : ""}
@@ -2689,6 +2688,39 @@ ${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}`;
       $("#rProva", s).onclick = () => formProva(r, nr => { chiudi(); setTimeout(() => vediRicetta(ricette.find(x => x.id === nr.id) || nr), 60); });
       $("#rDup", s).onclick = () => { chiudi(); formRicetta(Object.assign(JSON.parse(JSON.stringify(stripId(r))), { nome: r.nome + " (copia)", voto: 0, prove: [], stato: null }), true); };
       $("#rSposta", s).onclick = () => { chiudi(); spostaRicetta(r); };
+      /* v0.32.0 — ingredienti "da cucinare": totali per le porzioni scelte (piatti) o per la dose (preparazioni), con le spunte */
+      let vistaI = "cucinare", nG = 2, nF = 2, molt = 1;
+      const spunte = new Set();
+      const num1 = n => String(Math.round(n * 10) / 10).replace(".", ",");
+      const disegnaI = () => {
+        const box = $("#viIngr", s);
+        const riga = (x, i, quant) => `<div class="riga${spunte.has(i) ? " spuntato" : ""}" data-spunta="${i}"><div class="info"><div class="nome" style="white-space:normal">${esc(x.nome)}${x.x.nota ? ` <span class="muted small">${esc(x.x.nota)}</span>` : ""}</div><div class="sotto">${quant}</div></div>${vistaI === "cucinare" || prepR ? `<span class="spunta-ingr" aria-hidden="true">${spunte.has(i) ? "✓" : ""}</span>` : ""}</div>`;
+        let testa = "", righeH = "";
+        if (prepR) {
+          const resa = [vp.pezzi ? `${num1(vp.pezzi * molt)} pezzi` : "", vp.peso ? `${nInt(vp.peso * molt)} g` : ""].filter(Boolean).join(" · ");
+          testa = `<div class="dose-barra"><span class="small">Dose</span><div class="scelta mini" id="viMolt">${[0.5, 1, 1.5, 2, 3].map(m => `<button type="button" data-v="${m}">${m === 0.5 ? "½" : "×" + num1(m)}</button>`).join("")}</div></div><p class="small muted" style="margin:2px 4px 6px">Rende ${resa}</p>`;
+          righeH = righe.map((x, i) => riga(x, i, x.occhio ? `<span class="tag casa">a occhio${x.g ? ` · ~${arrot(x.g * molt)} g` : ""}</span>` : `<span class="tag">${x.pz ? num1(Math.round(x.g * molt * 2) / 2) + " pz" : arrot(x.g * molt) + " g"}${x.pz ? "" : circaPz(x.al, arrot(x.g * molt), false)}</span>`)).join("");
+        } else if (vistaI === "cucinare") {
+          testa = `<div class="porz-barra"><span>Giada</span>${contaH("viG", nG)}<span>Francesco</span>${contaH("viF", nF)}</div>
+            <div class="scelta mini porz-veloci" id="viVeloci"><button type="button" data-v="1">Solo cena (1 + 1)</button><button type="button" data-v="2">Cena + pranzo (2 + 2)</button></div>`;
+          righeH = righe.map((x, i) => {
+            if (x.occhio) return riga(x, i, `<span class="tag casa">a occhio${x.g ? ` · ~${arrot(x.g * (nG + nF))} g in tutto` : ""}</span>`);
+            const tot = x.pz ? Math.round((nG * x.g + nF * x.gF) * 2) / 2 : arrot(nG * x.g + nF * x.gF);
+            return riga(x, i, `<span class="tag forte">${x.pz ? num1(tot) + " pz" : tot + " g"}${x.pz ? "" : circaPz(x.al, tot, false)}</span><span class="muted small">G ${num1(x.g)} · F ${num1(x.gF)} ${x.pz ? "pz" : "g"} a porzione</span>`);
+          }).join("");
+        } else {
+          righeH = righe.map((x, i) => riga(x, i, x.occhio ? `<span class="tag casa">a occhio${x.g ? ` · ~${x.g} g` : ""}</span>` : `<span class="tag">G ${String(x.g).replace(".", ",")} ${x.pz ? "pz" : "g"}${circaPz(x.al, x.g, x.pz)}</span><span class="tag casa">F ${String(x.gF).replace(".", ",")} ${x.pz ? "pz" : "g"}${circaPz(x.al, x.gF, x.pz)}</span>`)).join("");
+        }
+        box.innerHTML = testa + `<div class="lista" style="box-shadow:none;background:#F6F1E8">${righeH || `<div class="riga muted">Nessun ingrediente</div>`}</div>` + (spunte.size && (vistaI === "cucinare" || prepR) ? `<p class="small muted" style="margin:6px 4px 0">${spunte.size} di ${righe.length} pronti · <button type="button" class="link" id="viAzzera">azzera</button></p>` : "");
+        if ($("#viMolt", box)) scelta($("#viMolt", box), String(molt), v => { molt = Number(v); disegnaI(); });
+        if ($("#viVeloci", box)) box.querySelectorAll("#viVeloci button").forEach(b => { b.setAttribute("aria-pressed", String(nG === nF && String(nG) === b.dataset.v)); b.onclick = () => { nG = nF = Number(b.dataset.v); disegnaI(); }; });
+        box.querySelectorAll("[data-conta]").forEach(b => b.onclick = () => { const [chi, d] = b.dataset.conta.split(":"); if (chi === "viG") nG = Math.max(0, nG + Number(d)); else nF = Math.max(0, nF + Number(d)); disegnaI(); });
+        if (vistaI === "cucinare" || prepR) box.querySelectorAll("[data-spunta]").forEach(el => el.onclick = () => { const i = Number(el.dataset.spunta); if (spunte.has(i)) spunte.delete(i); else spunte.add(i); disegnaI(); });
+        const az = $("#viAzzera", box); if (az) az.onclick = e => { e.stopPropagation(); spunte.clear(); disegnaI(); };
+      };
+      const contaH = (id, v) => `<div class="contatore piccolo"><button type="button" data-conta="${id}:-1" aria-label="Una porzione in meno">−</button><span class="val">${v}</span><button type="button" data-conta="${id}:1" aria-label="Una porzione in più">+</button></div>`;
+      if ($("#viVista", s)) scelta($("#viVista", s), vistaI, v => { vistaI = v; disegnaI(); });
+      disegnaI();
     });
   }
 

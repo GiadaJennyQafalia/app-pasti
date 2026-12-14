@@ -531,3 +531,18 @@ details.sezione > .lista, details.sezione > p + .lista { margin-top: 6px; }
 .mb-tr .st-rosso { background: var(--warn); }
 .mb-ob { position: absolute; top: 0; bottom: 0; border-left: 2px solid var(--scuro); border-right: 2px solid var(--scuro); background: rgba(46, 42, 36, .1); }
 .obp-nota { margin: 4px 0 0; font-size: .72rem; }
+
+/* v0.32.0 — ingredienti da cucinare */
+.ingr-testa { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ingr-testa h2.gruppo { margin-right: auto; }
+.porz-barra { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .85rem; font-weight: 600; margin: 0 4px 6px; }
+.contatore.piccolo button { width: 30px; height: 30px; font-size: 1rem; }
+.contatore.piccolo .val { min-width: 20px; }
+.porz-veloci { margin: 0 4px 8px; flex-wrap: wrap; }
+.dose-barra { display: flex; align-items: center; gap: 8px; margin: 0 4px 2px; }
+.tag.forte { background: var(--oliva); color: var(--crema); font-size: .82rem; }
+#viIngr .riga { cursor: pointer; }
+#viIngr .riga.spuntato .nome { text-decoration: line-through; opacity: .5; }
+#viIngr .riga.spuntato .sotto { opacity: .5; }
+.spunta-ingr { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--oliva); display: grid; place-items: center; font-size: .8rem; color: var(--crema); }
+.riga.spuntato .spunta-ingr { background: var(--oliva); }
