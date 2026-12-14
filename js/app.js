@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.34.0";
+  const VERSIONE_APP = "0.35.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -293,7 +293,7 @@
         ${giorni.map((d, i) => { const iso = isoData(d); return `
           <div class="giorno${iso === oggi ? " oggi" : ""}" data-gg="${iso}" role="button" aria-label="Giornata di ${GIORNI[i]} ${d.getDate()}">${GIORNI[i]}<small>${d.getDate()}</small>${palliniHtml(iso, ob)}</div>${principali ? cella(iso, "pranzo") + cella(iso, "cena") : cellaFissa(iso, "colazione") + cellaFissa(iso, "snack")}`; }).join("")}
       </div>
-      <p class="muted small" style="margin:8px 6px 0">${principali ? "" : "↻ = si ripete ogni settimana. Tocca una cella per cambiarla solo quel giorno o modificare quella che si ripete. "}Pallini G e F: verde in linea, giallo un po' fuori, rosso fuori, grigio incompleta. Tocca il giorno per i dettagli.</p>
+      <p class="muted small" style="margin:8px 6px 0">${principali ? "" : "↻ = si ripete ogni settimana. Tocca una cella per cambiarla solo quel giorno o modificare quella che si ripete. "}Pallini G e F: verde tutto nella fascia (±10%), grigio qualcosa sotto, arancio qualcosa sopra, tratteggiato incompleta. Tocca il giorno per i dettagli.</p>
       ${inizioVisto.getTime() !== inizioSettimana(new Date()).getTime() ? `<div class="azioni"><button class="btn" id="sOggi">Torna a questa settimana</button></div>` : ""}
       <div class="riepilogo">
         <button id="rSpesa"><b>${nComprare}</b>da comprare</button>
@@ -717,13 +717,32 @@
     return s.includes("rosso") ? "rosso" : s.includes("giallo") ? "giallo" : "verde";
   }
   const TESTI_STATO = { verde: "in linea", giallo: "un po' fuori", rosso: "fuori", grigio: "incompleta" };
+  /* v0.35.0 · Giornata e pallini: gli obiettivi sono una fascia indicativa, uguale per tutti e 4 i macro.
+     ok (verde) dentro la fascia o fuori di poco (±10%); sotto (grigio) o sopra (arancio) oltre il 10%. */
+  function fasciaMacro(val, [min, max]) {
+    if (val > max * 1.1) return "sopra";
+    if (val < min * 0.9) return "sotto";
+    return "ok";
+  }
+  function fasciaGiorno(g, ob) {
+    if (g.mancano.length) return "incompleta";
+    const s = MACRO_K.map(k => fasciaMacro(g.tot[k], ob[k]));
+    return s.every(x => x === "ok") ? "ok" : s.includes("sopra") ? "sopra" : "sotto";
+  }
+  const TESTI_FASCIA = { ok: "tutto nella fascia", sotto: "qualcosa sotto", sopra: "qualcosa sopra", incompleta: "incompleta" };
+  function scartoFascia(val, [min, max], k) {
+    const u = k === "kcal" ? " kcal" : " g";
+    if (val > max) return `${nInt(val - max)}${u} in più`;
+    if (val < min) return `mancano ${nInt(min - val)}${u}`;
+    return "nella fascia";
+  }
   /* Budget dei pasti: (obiettivo medio − colazione − snack) diviso pranzo 45% / cena 55% */
   function budgetPasti(g, ob) {
     const resto = k => mediaRange(ob[k]) - g.parti.colazione[k] - g.parti.snack[k];
     return { pranzo: { kcal: resto("kcal") * 0.45, p: resto("p") * 0.45 }, cena: { kcal: resto("kcal") * 0.55, p: resto("p") * 0.55 } };
   }
   const nInt = n => Math.round(n).toLocaleString("it-IT");
-  const palliniHtml = (iso, ob) => { const mg = macroGiorno(iso); return `<span class="pallini">${["G", "F"].map(chi => { const st = statoGiorno(mg[chi], ob[chi]); return `<i class="pal ${st}" aria-label="${chi === "G" ? "Giada" : "Francesco"}: ${TESTI_STATO[st]}">${chi}</i>`; }).join("")}</span>`; };
+  const palliniHtml = (iso, ob) => { const mg = macroGiorno(iso); return `<span class="pallini">${["G", "F"].map(chi => { const st = fasciaGiorno(mg[chi], ob[chi]); return `<i class="pal f-${st}" aria-label="${chi === "G" ? "Giada" : "Francesco"}: ${TESTI_FASCIA[st]}">${chi}</i>`; }).join("")}</span>`; };
 
   function formGiornata(iso) {
     const mg = macroGiorno(iso), ob = obiettivi();
@@ -731,23 +750,22 @@
     const pizza = !piattiDi(iso, "cena").length && ipotesi(iso, "cena") === "Pizza";
     const mancanti = SLOT_GIORNO.filter(s => mg.G.mancano.includes(s) || mg.F.mancano.includes(s));
     const chiManca = s => ["G", "F"].filter(chi => mg[chi].mancano.includes(s)).map(chi => chi === "G" ? "Giada" : "Francesco").join(" e ");
+    const fmtN0 = (v, k) => nInt(v) + (k === "kcal" ? "" : " g");
     const barra = (g, chi, k) => {
       const [min, max] = ob[chi][k], tot = g.tot[k], scala = Math.max(tot, max * 1.15) || 1;
-      const st = g.mancano.length ? "grigio" : statoMacro(tot, [min, max], k);
+      const st = g.mancano.length ? "incompleta" : fasciaMacro(tot, [min, max]);
       const seg = SLOT_GIORNO.filter(s => g.parti[s][k] > 0).map(s => `<span class="seg seg-${s}" style="width:${(g.parti[s][k] / scala * 100).toFixed(2)}%" title="${NOMI_SLOT_G[s]} ${nInt(g.parti[s][k])}"></span>`).join("");
-      return `<div class="barra-m"><div class="barra-et"><b>${k === "kcal" ? "kcal" : k.toUpperCase()}</b><span>${nInt(tot)}${k === "kcal" ? "" : " g"} <small>/ ${min === max ? nInt(min) : nInt(min) + "–" + nInt(max)}</small>${st !== "grigio" ? ` <i class="pal mini ${st}" aria-hidden="true"></i>` : ""}</span></div>
-        <div class="traccia">${seg}<span class="obiettivo" style="left:${(min / scala * 100).toFixed(2)}%;width:${((max - min) / scala * 100).toFixed(2)}%"></span></div></div>`;
+      return `<div class="barra-m">
+        <div class="barra-et"><span><b>${k === "kcal" ? "kcal" : k.toUpperCase()}</b> <b class="tot-m">${fmtN0(tot, k)}</b> <small>su ${min === max ? fmtN0(min, k) : nInt(min) + "–" + fmtN0(max, k)}</small></span><span class="scarto f-${st}">${g.mancano.length ? "incompleta" : scartoFascia(tot, [min, max], k)}</span></div>
+        <div class="traccia">${seg}</div>
+        <div class="fascia-riga"><span style="left:${(min / scala * 100).toFixed(2)}%;width:${Math.max(1.5, (max - min) / scala * 100).toFixed(2)}%"></span></div></div>`;
     };
     const persona = chi => {
-      const g = mg[chi], o = ob[chi], st = statoGiorno(g, o), b = budgetPasti(g, o);
-      const restoK = mediaRange(o.kcal) - g.parti.colazione.kcal - g.parti.snack.kcal - g.parti.pranzo.kcal;
-      const restoP = mediaRange(o.p) - g.parti.colazione.p - g.parti.snack.p - g.parti.pranzo.p;
+      const g = mg[chi], o = ob[chi], st = fasciaGiorno(g, o);
       return `<div class="persona giornata">
-        <div class="gt"><b>${chi === "G" ? "Giada" : "Francesco"}</b><span class="stato"><i class="pal ${st}" aria-hidden="true">${chi}</i> ${TESTI_STATO[st]}</span></div>
+        <div class="gt"><b>${chi === "G" ? "Giada" : "Francesco"}</b><span class="stato"><i class="pal f-${st}" aria-hidden="true">${chi}</i> ${st === "ok" || st === "incompleta" ? TESTI_FASCIA[st] : ["ok", "sotto", "sopra"].map(f => [f, MACRO_K.filter(k => fasciaMacro(g.tot[k], o[k]) === f).length]).filter(([, n]) => n).map(([f, n]) => `${n} ${f === "ok" ? "nella fascia" : f}`).join(" · ")}</span></div>
         ${MACRO_K.map(k => barra(g, chi, k)).join("")}
-        <p class="small legenda">${SLOT_GIORNO.map(s => `<span><i class="leg seg-${s}"></i>${NOMI_SLOT_G[s]} ${g.mancano.includes(s) ? "—" : nInt(g.parti[s].kcal)}</span>`).join("")} <span class="muted">kcal</span></p>
-        <p class="small" style="margin:6px 2px 0">Budget (45/55): pranzo ≈ ${nInt(b.pranzo.kcal)} kcal · cena ≈ ${nInt(b.cena.kcal)} kcal</p>
-        <p class="small" style="margin:2px 2px 0"><b>Per la cena restano ≈ ${nInt(restoK)} kcal · P ${nInt(restoP)} g</b>${g.mancano.includes("cena") ? "" : ` <span class="muted">(cena segnata ≈ ${nInt(g.parti.cena.kcal)} kcal)</span>`}</p>
+        <p class="small legenda">${SLOT_GIORNO.map(s => `<span><i class="leg seg-${s}"></i>${NOMI_SLOT_G[s]} <b>${g.mancano.includes(s) ? "—" : nInt(g.parti[s].kcal)}</b></span>`).join("")} <span class="muted">kcal</span></p>
       </div>`;
     };
     apriScheda(`<h3 style="text-transform:none">Giornata · ${esc(d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" }))}</h3>
@@ -755,7 +773,7 @@
         <div class="azioni-valori" style="margin:0">${mancanti.map(s => `<button type="button" class="btn piccolo" data-gm="${s}">${s === "pranzo" || s === "cena" ? "+ stima " + NOMI_SLOT_G[s].toLowerCase() : "Apri " + NOMI_SLOT_G[s].toLowerCase()}</button>`).join("")}</div></div>` : ""}
       ${pizza ? `<p class="muted small" style="margin:0 2px 8px">Sabato sera vuoto: conto la pizza (stima).</p>` : ""}
       ${persona("G")}${persona("F")}
-      <p class="muted small" style="margin:4px 2px 0">La fascia scura sulla barra è il vostro obiettivo. I piatti scritti a mano non contano.</p>
+      <p class="muted small" style="margin:4px 2px 0">La riga sotto ogni barra segna la fascia dell'obiettivo: è indicativa, quindi è verde anche se sei fuori di poco (fino al 10%). Grigio = sotto, arancio = sopra. I piatti scritti a mano non contano.</p>
       <div class="azioni"><button class="btn primario" id="gChiudi">Chiudi</button></div>`, (s, chiudi) => {
       $("#gChiudi", s).onclick = chiudi;
       s.querySelectorAll("[data-gm]").forEach(b => b.onclick = () => {

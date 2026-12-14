@@ -571,3 +571,20 @@ details.sezione > .lista, details.sezione > p + .lista { margin-top: 6px; }
 .sc-disp { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
 .sc-disp .btn.piccolo { padding: 4px 10px; font-size: .8rem; }
 .ab-riga.saltato { opacity: .6; }
+
+/* v0.35.0 · Giornata: fascia indicativa, colori morbidi */
+.pal.f-ok { background: #5E7A45; }
+.pal.f-sotto { background: #D3CCBE; color: var(--scuro); }
+.pal.f-sopra { background: #E39A6B; color: var(--scuro); }
+.pal.f-incompleta { background: transparent; color: var(--muted, #8a8275); border: 1.5px dashed #B5AD9C; }
+.barra-et .tot-m { font-size: 1rem; margin-left: 4px; }
+.scarto { font-size: .78rem; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.scarto.f-ok { background: #E6ECDF; color: var(--oliva); }
+.scarto.f-sotto { background: #ECE7DD; color: #6B6458; }
+.scarto.f-sopra { background: #F8E1D2; color: #A8532A; }
+.scarto.f-incompleta { background: transparent; color: var(--muted, #8a8275); }
+.fascia-riga { position: relative; height: 4px; margin-top: 3px; border-radius: 999px; background: transparent; }
+.fascia-riga span { position: absolute; top: 0; bottom: 0; border-radius: 999px; background: var(--oliva); opacity: .45; }
+.giornata .barra-m { margin-top: 10px; }
+.giornata .legenda b { font-weight: 600; }
+.avviso-giorno { background: #F1EBDF; }
