@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.35.0";
+  const VERSIONE_APP = "0.36.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -705,18 +705,6 @@
     });
     return out;
   }
-  /* Verde dentro il range, giallo fino al 10% fuori, rosso oltre. kcal e proteine contano sopra e sotto, C e G solo sopra */
-  function statoMacro(val, [min, max], k) {
-    if (val > max) return val <= max * 1.1 ? "giallo" : "rosso";
-    if ((k === "kcal" || k === "p") && val < min) return val >= min * 0.9 ? "giallo" : "rosso";
-    return "verde";
-  }
-  function statoGiorno(g, ob) {
-    if (g.mancano.length) return "grigio";
-    const s = ["kcal", "p"].map(k => statoMacro(g.tot[k], ob[k], k));
-    return s.includes("rosso") ? "rosso" : s.includes("giallo") ? "giallo" : "verde";
-  }
-  const TESTI_STATO = { verde: "in linea", giallo: "un po' fuori", rosso: "fuori", grigio: "incompleta" };
   /* v0.35.0 · Giornata e pallini: gli obiettivi sono una fascia indicativa, uguale per tutti e 4 i macro.
      ok (verde) dentro la fascia o fuori di poco (±10%); sotto (grigio) o sopra (arancio) oltre il 10%. */
   function fasciaMacro(val, [min, max]) {
@@ -2870,15 +2858,18 @@ ${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}`;
   }
   function htmlConfrontoPasto(mG, mF, pasto) {
     const m = { G: mG, F: mF }, ob = { G: obiettivoPasto("G", pasto), F: obiettivoPasto("F", pasto) };
-    const stato = chi => { const s = ["kcal", "p"].map(k => statoMacro(m[chi][k], ob[chi][k], k)); return s.includes("rosso") ? "rosso" : s.includes("giallo") ? "giallo" : "verde"; };
+    /* v0.36.0 · stessa regola della Giornata: fascia indicativa ±10%, grigio sotto, verde ok, arancio sopra, scarto in parole */
+    const stato = chi => fasciaGiorno({ mancano: [], tot: m[chi] }, ob[chi]);
+    const scartoBreve = (v, [min, max]) => v > max ? `${nInt(v - max)} in più` : v < min ? `mancano ${nInt(min - v)}` : "nella fascia";
     const cella = (chi, k) => {
-      const v = m[chi][k], [min, max] = ob[chi][k], scala = Math.max(v, max * 1.15) || 1, st = statoMacro(v, [min, max], k);
-      return `<td><div class="mb-et"><b>${nInt(v)}</b><small> / ${nInt(min)}–${nInt(max)}</small></div><div class="mb-tr"><i class="st-${st}" style="width:${Math.min(100, v / scala * 100).toFixed(1)}%"></i><span class="mb-ob" style="left:${(min / scala * 100).toFixed(1)}%;width:${((max - min) / scala * 100).toFixed(1)}%"></span></div></td>`;
+      const v = m[chi][k], [min, max] = ob[chi][k], scala = Math.max(v, max * 1.15) || 1, st = fasciaMacro(v, [min, max]);
+      return `<td><div class="mb-et"><b>${nInt(v)}</b><small> su ${nInt(min)}–${nInt(max)}</small></div><div class="mb-tr"><i class="st-${st}" style="width:${Math.min(100, v / scala * 100).toFixed(1)}%"></i></div><div class="mb-fascia"><span style="left:${(min / scala * 100).toFixed(1)}%;width:${Math.max(2, (max - min) / scala * 100).toFixed(1)}%"></span></div><div class="mb-scarto f-${st}">${scartoBreve(v, [min, max])}</div></td>`;
     };
     const avanzo = chi => { const o = obiettivoPasto(chi, "pranzo"), med = mediaRange(o.kcal); return med ? Math.round(m[chi].kcal / med * 100) : 0; };
     return `<div class="obp-testa"><span>Confronto con l'obiettivo del pasto</span><div class="scelta mini" id="obpPasto"><button type="button" data-v="cena">Cena</button><button type="button" data-v="pranzo">Pranzo</button></div></div>
-      <table class="obp-tab"><tr><th></th>${["G", "F"].map(chi => `<th><span class="pal ${stato(chi)}" aria-hidden="true">${chi}</span> ${chi === "G" ? "Giada" : "Francesco"}</th>`).join("")}</tr>
+      <table class="obp-tab"><tr><th></th>${["G", "F"].map(chi => `<th><span class="pal f-${stato(chi)}" aria-hidden="true">${chi}</span> ${chi === "G" ? "Giada" : "Francesco"}</th>`).join("")}</tr>
       ${MACRO_K.map(k => `<tr><th>${k === "kcal" ? "kcal" : k.toUpperCase()}</th>${cella("G", k)}${cella("F", k)}</tr>`).join("")}</table>
+      <p class="small muted obp-nota">Fascia indicativa: verde anche fuori di poco (±10%), grigio sotto, arancio sopra.</p>
       ${pasto === "cena" ? `<p class="small muted obp-nota">Avanzo a pranzo il giorno dopo (stessa porzione): Giada ${avanzo("G")}% · Francesco ${avanzo("F")}% delle kcal del pranzo</p>` : ""}
       ${mG.mancanti ? `<p class="small muted obp-nota">${mG.mancanti} ingredient${mG.mancanti === 1 ? "e" : "i"} senza grammi o senza valori: non contano.</p>` : ""}`;
   }

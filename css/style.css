@@ -588,3 +588,14 @@ details.sezione > .lista, details.sezione > p + .lista { margin-top: 6px; }
 .giornata .barra-m { margin-top: 10px; }
 .giornata .legenda b { font-weight: 600; }
 .avviso-giorno { background: #F1EBDF; }
+
+/* v0.36.0 · confronto della ricetta con l'obiettivo del pasto: colori morbidi come la Giornata */
+.mb-tr .st-ok { background: #5E7A45; }
+.mb-tr .st-sotto { background: #CFC7B7; }
+.mb-tr .st-sopra { background: #E39A6B; }
+.mb-fascia { position: relative; height: 3px; margin-top: 2px; }
+.mb-fascia span { position: absolute; top: 0; bottom: 0; border-radius: 999px; background: var(--oliva); opacity: .45; }
+.mb-scarto { font-size: .68rem; font-weight: 600; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mb-scarto.f-ok { color: var(--oliva); }
+.mb-scarto.f-sotto { color: #6B6458; }
+.mb-scarto.f-sopra { color: #A8532A; }
