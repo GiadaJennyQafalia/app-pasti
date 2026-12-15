@@ -470,9 +470,9 @@ details.sezione > .lista, details.sezione > p + .lista { margin-top: 6px; }
 .tabs button { font-size: .56rem; letter-spacing: -.02em; }
 .tabs svg { width: 22px; height: 22px; }
 .galleria { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.tessera { border: 0; border-radius: 18px; padding: 12px 6px 10px; display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 104px; color: var(--scuro); font: inherit; }
+.tessera { border: 0; border-radius: 18px; padding: 12px 6px 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 84px; color: var(--scuro); font: inherit; }
 .t-emoji { font-size: 2rem; line-height: 1.1; }
-.t-nome { font-weight: 700; font-size: .86rem; text-align: center; line-height: 1.15; overflow-wrap: anywhere; }
+.t-nome { font-weight: 700; font-size: .95rem; text-align: center; line-height: 1.15; overflow-wrap: anywhere; }
 .t-n { font-size: .68rem; color: #6d675c; }
 .sap-testa { display: flex; align-items: center; gap: 12px; border-radius: 18px; padding: 12px 14px; }
 .sap-testa .t-emoji { font-size: 2.4rem; }
@@ -485,7 +485,7 @@ details.sezione > .lista, details.sezione > p + .lista { margin-top: 6px; }
 .abb-chip.gia { background: #E6ECDF; }
 .abb-chip .chi { font-size: .68rem; font-weight: 700; color: var(--oliva); background: #E6ECDF; border-radius: 999px; padding: 0 5px; text-decoration: none; }
 .abb-chip .x { border: 0; background: none; padding: 0 0 0 2px; font-size: .85rem; color: var(--warn); }
-.tipo-riga { display: grid; grid-template-columns: 54px 1fr auto; gap: 6px; align-items: center; margin-bottom: 6px; }
+.tipo-riga { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; margin-bottom: 6px; }
 .tipo-riga input { border: 1px solid var(--line); border-radius: 10px; padding: 8px; font: inherit; width: 100%; background: var(--bg); }
 .tipo-riga input[data-gte] { text-align: center; font-size: 1.2rem; }
 .tabs { padding: 0 4px; }
