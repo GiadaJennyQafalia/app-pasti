@@ -607,3 +607,10 @@ details.sezione > .lista, details.sezione > p + .lista { margin-top: 6px; }
 .due-btn { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
 .due-btn .btn { width: 100%; }
 .apri-ric { margin-left: 6px; white-space: nowrap; align-self: center; }
+
+/* v0.38.0 · quantità per tutto il piatto */
+.qta-modo { margin: 0 0 8px; }
+.qta-modo .scelta.mini { display: flex; }
+.qta-modo .scelta.mini button { flex: 1; }
+.qta-porz { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; font-size: .85rem; }
+.qta-porz > div { display: flex; flex-direction: column; align-items: center; gap: 4px; background: #F6F1E8; border-radius: 14px; padding: 6px 4px; }

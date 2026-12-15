@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.37.0";
+  const VERSIONE_APP = "0.38.0";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -926,7 +926,10 @@
         });
       };
       aggiorna();
-      $("#rModGiorno", s).onclick = () => modificaPerGiorno(v, ingrGiorno || v.ingr || [], nuovi => { ingrGiorno = nuovi; aggiorna(); });
+      $("#rModGiorno", s).onclick = () => modificaPerGiorno(v, ingrGiorno || v.ingr || [], (nuovi, ancheRicetta) => {
+        if (ancheRicetta) { v = Object.assign({}, v, { ingr: nuovi }); ingrGiorno = null; } else ingrGiorno = nuovi;
+        aggiorna();
+      }, { nG: num("cPG") + num("cEG"), nF: num("cPF") + num("cEF") });
       $("#rApri", s).onclick = () => vediRicetta(v);
       $("#rIndietro", s).onclick = () => { chiudi(); riapriPasto(iso, pasto); };
       const fine = async (l, d) => { try { await salvaPasto(iso, pasto, l, d); chiudi(); riapriPasto(iso, pasto); } catch (e) { errore(e); } };
@@ -942,22 +945,39 @@
   }
 
   /* Scheda per cambiare gli ingredienti solo per un giorno (copia della ricetta) */
-  function modificaPerGiorno(v, ingrPartenza, onFatto) {
+  function modificaPerGiorno(v, ingrPartenza, onFatto, porzioni) {
     const ingr = JSON.parse(JSON.stringify(ingrPartenza));
     apriScheda(`<h3>Modifica per questo giorno</h3>
-      <p class="muted small" style="margin:-6px 0 8px">${esc(v.nome)} · una porzione di Giada. La ricetta salvata non cambia. Tocca il nome di un ingrediente per sostituirlo.</p>
+      <p class="muted small" style="margin:-6px 0 8px">${esc(v.nome)}. Puoi scrivere la porzione di Giada o le quantità di tutto il piatto. Tocca il nome di un ingrediente per sostituirlo. Con "Fatto" scegli se vale solo per questo giorno o anche per la ricetta.</p>
       <div id="mgEd"></div>
       <button type="button" class="btn" id="mgAgg" style="width:100%;margin-top:8px">+ Ingrediente</button>
       <div class="macro-box" id="mgMacro" style="margin-top:10px"></div>
       <button type="button" class="btn" id="mgNuova" style="width:100%">Salva come nuova ricetta</button>
       <div class="azioni"><button class="btn" id="mgAnnulla">Annulla</button><button class="btn primario" id="mgOk">Fatto</button></div>`, (s, chiudi) => {
-      const ed = editorIngredienti(s, ingr, { lista: "#mgEd", macro: "#mgMacro", agg: "#mgAgg" });
+      const ed = editorIngredienti(s, ingr, { lista: "#mgEd", macro: "#mgMacro", agg: "#mgAgg", totali: true, porzioni: porzioni || { nG: 2, nF: 2 } });
       const valido = () => { ed.leggi(); if (ingr.some(x => x.g != null && (Number.isNaN(x.g) || x.g < 0))) { toast("Controlla i grammi: solo numeri"); return false; } return true; };
       $("#mgAnnulla", s).onclick = chiudi;
-      $("#mgOk", s).onclick = () => { if (!valido()) return; chiudi(); onFatto(ingr.map(x => Object.assign({ alimId: x.alimId, g: x.g, occhio: !!x.occhio }, x.pz ? { pz: true } : {}))); };
+      $("#mgOk", s).onclick = () => {
+        if (!valido()) return;
+        const nuovi = ingr.map(x => Object.assign({ alimId: x.alimId, g: x.g, occhio: !!x.occhio }, x.pz ? { pz: true } : {}, x.gF != null && !x.occhio ? { gF: x.gF } : {}));
+        /* v0.38.0 · ogni volta: solo per questo giorno o anche nella ricetta */
+        apriScheda(`<h3>Dove salvo le modifiche?</h3>
+          <div class="menu-voci">
+            <button type="button" class="menu-voce" id="mgSoloGiorno"><b>Solo per questo giorno</b><span class="small muted">La ricetta resta com'è</span></button>
+            <button type="button" class="menu-voce" id="mgAncheRic"><b>Anche nella ricetta</b><span class="small muted">“${esc(v.nome)}” cambia per sempre</span></button>
+          </div>
+          <div class="azioni"><button class="btn" id="mgIndietro">Indietro</button></div>`, (s2, chiudi2) => {
+          $("#mgIndietro", s2).onclick = chiudi2;
+          $("#mgSoloGiorno", s2).onclick = () => { chiudi2(); chiudi(); onFatto(nuovi, false); };
+          $("#mgAncheRic", s2).onclick = async () => {
+            try { await store.collection("ricette").doc(v.id).update({ ingr: nuovi, aggiornato: new Date().toISOString() }); } catch (e) { errore(e); return; }
+            chiudi2(); chiudi(); onFatto(nuovi, true); toast("Ricetta aggiornata");
+          };
+        });
+      };
       $("#mgNuova", s).onclick = () => {
         if (!valido()) return;
-        const copia = Object.assign(JSON.parse(JSON.stringify(stripId(v))), { nome: v.nome + " (variante)", voto: 0, ingr: ingr.map(x => Object.assign({ alimId: x.alimId, g: x.g, occhio: !!x.occhio }, x.pz ? { pz: true } : {})) });
+        const copia = Object.assign(JSON.parse(JSON.stringify(stripId(v))), { nome: v.nome + " (variante)", voto: 0, ingr: ingr.map(x => Object.assign({ alimId: x.alimId, g: x.g, occhio: !!x.occhio }, x.pz ? { pz: true } : {}, x.gF != null && !x.occhio ? { gF: x.gF } : {})) });
         formRicetta(copia, true);
       };
     });
@@ -2574,7 +2594,7 @@ ${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}`;
       const g = pz ? Number(x.g) || 0 : grammiG(x, al);
       const f = fattoreAlimento(al);
       /* a pezzi: preparazioni al mezzo pezzo, alimenti (uova…) al pezzo intero */
-      const gF = x.occhio ? g : pz ? (al && !al.prep ? (g ? Math.max(1, Math.round(g * f)) : 0) : uPz(al) === "dose" ? Math.round(g * f * 100) / 100 : Math.round(g * f * 2) / 2) : arrotF(g * f);
+      const gF = x.occhio ? g : x.gF != null && Number.isFinite(Number(x.gF)) ? Number(x.gF) : pz ? (al && !al.prep ? (g ? Math.max(1, Math.round(g * f)) : 0) : uPz(al) === "dose" ? Math.round(g * f * 100) / 100 : Math.round(g * f * 2) / 2) : arrotF(g * f);
       return { x, al, nome: al ? al.nome : (x.nome || "ingrediente eliminato"), g, gF, occhio: !!x.occhio, pz };
     });
   }
@@ -2818,7 +2838,7 @@ ${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}`;
       disegnaEt();
       const resaOra = () => ({ pezzi: parseInt($("#rPezzi", s).value, 10) || null, peso: parseInt($("#rPeso", s).value, 10) || null });
       let pastoRif = d.pasto === "pranzo" ? "pranzo" : "cena";
-      const ed = editorIngredienti(s, ingr, { lista: "#rIngrEd", macro: "#rMacro", agg: "#rAggIngr", aggRic: "#rAggRic", escludi: !nuovo && r ? r.id : null, modo: () => tipo, resa: resaOra, pasto: () => pastoRif, cambiaPasto: v => { pastoRif = v; } });
+      const ed = editorIngredienti(s, ingr, { lista: "#rIngrEd", macro: "#rMacro", agg: "#rAggIngr", aggRic: "#rAggRic", totali: true, porzioni: { nG: 2, nF: 2 }, escludi: !nuovo && r ? r.id : null, modo: () => tipo, resa: resaOra, pasto: () => pastoRif, cambiaPasto: v => { pastoRif = v; } });
       const leggiIngr = ed.leggi;
       const disegnaTipo = () => {
         const prep = tipo === "preparazione";
@@ -2852,7 +2872,7 @@ ${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}`;
         if (ingr.some(x => x.g != null && (Number.isNaN(x.g) || x.g < 0))) { toast("Controlla i grammi: solo numeri"); return; }
         const resa = tipo === "preparazione" ? resaOra() : null;
         if (resa && !nuovo && ingr.some(x => x.alimId === "ric:" + r.id)) { toast("Una preparazione non può contenere sé stessa"); return; }
-        const dati = { nome, tipo, resa, catId, subId: subId || null, etichette, ingr: ingr.map(x => Object.assign({ alimId: x.alimId, g: x.g, occhio: !!x.occhio }, x.pz ? { pz: true } : {})),
+        const dati = { nome, tipo, resa, catId, subId: subId || null, etichette, ingr: ingr.map(x => Object.assign({ alimId: x.alimId, g: x.g, occhio: !!x.occhio }, x.pz ? { pz: true } : {}, x.gF != null && !x.occhio ? { gF: x.gF } : {})),
           tempi: { prep: minuti("#tPrep"), riposo: minuti("#tRiposo"), cottura: minuti("#tCottura") }, passaggi: passaggi.map(p => p.trim()).filter(Boolean),
           abbinamenti: $("#rAbb", s).value.trim(), note: $("#rNote", s).value.trim(), voto, stato: stato || null, prove: d.prove || [], pasto: tipo === "piatto" ? pastoRif : null, aggiornato: new Date().toISOString() };
         try {
@@ -2893,8 +2913,32 @@ ${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}`;
       ${mG.mancanti ? `<p class="small muted obp-nota">${mG.mancanti} ingredient${mG.mancanti === 1 ? "e" : "i"} senza grammi o senza valori: non contano.</p>` : ""}`;
   }
   function editorIngredienti(s, ingr, sel) {
+    /* v0.38.0 · "Tutto il piatto": si scrivono le quantità totali per Giada × nG + Francesco × nF;
+       l'app salva sempre la porzione di Giada, scelta in modo che il totale torni (Francesco in proporzione, come sempre) */
+    const tot = { on: false, nG: (sel.porzioni && sel.porzioni.nG) || 2, nF: (sel.porzioni && sel.porzioni.nF) != null ? sel.porzioni.nF : 2 };
+    const totRiga = x => { const r = righeRicetta({ ingr: [x] })[0]; return r.g * tot.nG + (r.occhio ? r.g : r.gF) * tot.nF; };
+    const fmtTot = (v, pz) => pz ? String(Math.round(v * 100) / 100).replace(".", ",") : String(Math.round(v)).replace(".", ",");
+    /* dal totale alla porzione: Giada in proporzione (fattore di Francesco); i grammi di Francesco si fissano (gF) così il totale torna esatto */
+    const daTotale = (x, T) => {
+      const al = trovaAlimento(x.alimId), f = x.occhio ? 1 : fattoreAlimento(al), passo = x.pz ? 0.01 : 0.1, arr = v => Math.round(v / passo) * passo;
+      if (x.occhio) { const den = tot.nG + tot.nF; return { g: den ? arr(T / den) : null, gF: null }; }
+      if (!tot.nF) return { g: tot.nG ? arr(T / tot.nG) : null, gF: null };
+      if (!tot.nG) { const gF = arr(T / tot.nF); return { g: f ? arr(gF / f) : gF, gF }; }
+      const g = arr(T / (tot.nG + tot.nF * f));
+      return { g, gF: Math.max(0, arr((T - g * tot.nG) / tot.nF)) };
+    };
+    const totaliAttivi = () => tot.on && !(sel.modo && sel.modo() === "preparazione");
     const leggiIngr = () => s.querySelectorAll(sel.lista + " .ingr-ed").forEach(el => {
-      const x = ingr[Number(el.dataset.i)], v = $(".iG", el).value.trim().replace(",", ".");
+      const x = ingr[Number(el.dataset.i)], inp = $(".iG", el), v = inp.value.trim().replace(",", ".");
+      if (totaliAttivi()) {
+        if (inp.value === inp.dataset.orig) return;   // non toccato: resta com'era
+        if (v === "") { x.g = null; delete x.gF; }
+        else if (Number.isNaN(Number(v))) x.g = NaN;
+        else { const d = daTotale(x, Number(v)); x.g = d.g; if (d.gF != null) x.gF = d.gF; else delete x.gF; }
+        inp.dataset.orig = inp.value;
+        return;
+      }
+      if (inp.value !== inp.dataset.orig) { delete x.gF; inp.dataset.orig = inp.value; }   // porzione di Giada cambiata a mano: Francesco torna automatico
       x.g = v === "" ? null : Number(v);
     });
     const prepMode = () => sel.modo && sel.modo() === "preparazione";
@@ -2910,25 +2954,43 @@ ${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}`;
       else $(sel.macro, s).innerHTML = `<div><span>Giada</span>${macroTesto(mG)}</div><div><span>Francesco</span>${macroTesto(mF)}</div>`;
       s.querySelectorAll(sel.lista + " .ingr-ed").forEach(el => {
         const rr = righe[Number(el.dataset.i)], u = rr.pz ? uPz(rr.al) : "g";
+        if (totaliAttivi()) { $(".iInfo", el).textContent = !rr.g ? (rr.occhio ? "a occhio: nessuna stima" : "scrivi il totale") : `a porzione: Giada ${String(Math.round(rr.g * 100) / 100).replace(".", ",")} ${u} · Francesco ${String(rr.gF).replace(".", ",")} ${u}${rr.occhio ? " (a occhio)" : ""}`; return; }
         $(".iInfo", el).textContent = rr.occhio ? (rr.g ? `stima ~${rr.g} g` : "nessuna stima: scrivi i grammi")
           : !rr.g ? (rr.pz ? (uPz(rr.al) === "dose" ? "scrivi la dose: 1 = tutta, 0,5 = metà" : "scrivi quanti pezzi") : "scrivi i grammi") : prepMode() ? circaPz(rr.al, rr.g, rr.pz).trim() : `Francesco ${rr.gF} ${u}${circaPz(rr.al, rr.g, rr.pz)}`;
       });
     };
+    const testaModo = () => sel.totali && !prepMode() ? `<div class="qta-modo">
+        <div class="scelta mini" data-qmodo><button type="button" data-v="g" aria-pressed="${!tot.on}">Porzione di Giada</button><button type="button" data-v="t" aria-pressed="${tot.on}">Tutto il piatto</button></div>
+        ${tot.on ? `<div class="qta-porz"><div><span>Porzioni di Giada</span>${contatoreHtml("qtG", tot.nG)}</div><div><span>Porzioni di Francesco</span>${contatoreHtml("qtF", tot.nF)}</div></div><p class="muted small" style="margin:4px 2px 0">Scrivi le quantità che usi in tutto (es. il rotolo di sfoglia che hai): l'app calcola la porzione di Giada e di Francesco.</p>` : ""}
+      </div>` : "";
     const disegnaIngr = () => {
-      $(sel.lista, s).innerHTML = ingr.map((x, i) => {
+      $(sel.lista, s).innerHTML = testaModo() + ingr.map((x, i) => {
         const al = trovaAlimento(x.alimId), up = unitaPossibili(al);
+        const valT = totaliAttivi() && x.g != null && !Number.isNaN(x.g) ? fmtTot(totRiga(x), x.pz) : null;
+        const valore = totaliAttivi() ? (valT == null ? "" : valT) : (x.g == null ? "" : String(Math.round(x.g * 100) / 100).replace(".", ","));
         return `<div class="ingr-ed" data-i="${i}">
           <button type="button" class="ingr-nome" title="Tocca per sostituire">${esc(al ? al.nome : (x.nome || "ingrediente eliminato"))} <span class="sw">⇄</span><small class="iInfo"></small></button>
-          <input class="iG" inputmode="decimal" value="${x.g == null ? "" : esc(String(x.g).replace(".", ","))}" placeholder="${x.occhio ? "~ g" : x.pz ? uPz(al) : "g"}">
+          <input class="iG" inputmode="decimal" value="${esc(valore)}" data-orig="${esc(valore)}" placeholder="${totaliAttivi() ? "totale " : ""}${x.occhio ? "~ g" : x.pz ? uPz(al) : "g"}">
           ${al && (al.prep || up.includes("pz")) ? `<button type="button" class="btn piccolo iUnita"${up.length < 2 ? " disabled" : ""} title="grammi o pezzi">${x.pz ? uPz(al) : "g"}</button>` : ""}${al && al.prep ? "" : `<button type="button" class="btn piccolo iOcchio${x.occhio ? " on" : ""}" title="a occhio">👁</button>`}
           <button type="button" class="btn piccolo pericolo iVia" aria-label="Togli">✕</button></div>`;
       }).join("") || `<p class="muted small" style="margin:4px 0">Nessun ingrediente.</p>`;
+      const qm = $(sel.lista + " [data-qmodo]", s);
+      if (qm) {
+        qm.querySelectorAll("button").forEach(b => b.onclick = () => { leggiIngr(); tot.on = b.dataset.v === "t"; disegnaIngr(); });
+        $(sel.lista, s).querySelectorAll("[data-piu-c],[data-meno-c]").forEach(b => b.onclick = () => {
+          leggiIngr();
+          const id = b.dataset.piuC || b.dataset.menoC, d = b.dataset.piuC ? 1 : -1;
+          if (id === "qtG") tot.nG = Math.max(0, tot.nG + d); else tot.nF = Math.max(0, tot.nF + d);
+          if (!tot.nG && !tot.nF) tot.nG = 1;
+          disegnaIngr();   // i totali si ricalcolano per le nuove porzioni; le porzioni a testa restano
+        });
+      }
       s.querySelectorAll(sel.lista + " .ingr-ed").forEach(el => {
         const i = Number(el.dataset.i);
         $(".iG", el).oninput = disegnaMacro;
-        const bo = $(".iOcchio", el); if (bo) bo.onclick = () => { leggiIngr(); ingr[i].occhio = !ingr[i].occhio; if (ingr[i].occhio) { ingr[i].g = null; ingr[i].pz = false; } disegnaIngr(); };
+        const bo = $(".iOcchio", el); if (bo) bo.onclick = () => { leggiIngr(); delete ingr[i].gF; ingr[i].occhio = !ingr[i].occhio; if (ingr[i].occhio) { ingr[i].g = null; ingr[i].pz = false; } disegnaIngr(); };
         const bu = $(".iUnita", el); if (bu) bu.onclick = () => {
-          leggiIngr(); const x = ingr[i], pp = pesoPezzoAl(trovaAlimento(x.alimId)), g = Number(x.g) || 0;
+          leggiIngr(); if (Number.isNaN(ingr[i].g)) ingr[i].g = null; delete ingr[i].gF; const x = ingr[i], pp = pesoPezzoAl(trovaAlimento(x.alimId)), g = Number(x.g) || 0;
           /* per gli alimenti con il peso a pezzo converto la quantità invece di cancellarla */
           x.g = pp && g ? (x.pz ? Math.round(g * pp) : Math.max(1, Math.round(g / pp))) : null;
           x.pz = !x.pz; x.occhio = false; disegnaIngr();
@@ -2939,7 +3001,7 @@ ${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}`;
           const al = trovaAlimento(ingr[i].alimId);
           scegliAlimento(al ? al.nome.split(/[ (]/)[0] : "", nuovo => {
             if (!nuovo) return;
-            ingr[i].alimId = nuovo.id;
+            ingr[i].alimId = nuovo.id; delete ingr[i].gF;
             const up = unitaPossibili(nuovo);
             if (ingr[i].pz && !up.includes("pz")) { ingr[i].pz = false; ingr[i].g = null; }
             if (!ingr[i].pz && !up.includes("g")) { ingr[i].pz = true; ingr[i].g = null; }
@@ -2972,7 +3034,7 @@ ${perGruppo.map(([g, l]) => g + ": " + l.join("; ")).join("\n")}`;
         const campi = s.querySelectorAll(sel.lista + " .iG"); const c = campi[campi.length - 1]; if (c) c.focus();
       });
     };
-    return { leggi: leggiIngr, ridisegna: disegnaIngr };
+    return { leggi: leggiIngr, ridisegna: disegnaIngr, totali: () => totaliAttivi() };
   }
   /* contiene la ricetta "id" (anche dentro le sue preparazioni)? serve per non creare giri */
   function contieneRicetta(r, id, prof = 0) {
