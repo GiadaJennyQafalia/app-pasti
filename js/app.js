@@ -2,7 +2,7 @@
    A ogni nuova versione aggiorna VERSIONE_APP qui e VERSIONE in sw.js. */
 (function () {
   "use strict";
-  const VERSIONE_APP = "0.38.0";
+  const VERSIONE_APP = "0.38.1";
 
   const LUOGHI = [
     { id: "dispensa", nome: "Dispensa cucina" },
@@ -487,7 +487,9 @@
             ic = "↩"; sotto = `<span>Giada ${x.pG} · Francesco ${x.pF}</span>${dIso ? `<span>${dPasto === "pranzo" ? "dal pranzo" : "dalla cena"} di ${esc(giornoBreve(dIso))}</span>` : ""}`;
             btn = dIso ? `<button type="button" class="btn piccolo" data-pda="${i}">Apri</button>` : "";
           } else { ic = "✍️"; sotto = `<span>a mano · non conta nei macro</span>`; }
-          return `<div class="riga"><div class="info"><button class="apri" data-pi="${i}"><div class="nome" style="white-space:normal">${ic} ${esc(nomePiatto(x))}</div><div class="sotto">${sotto}</div></button></div>${btn}</div>`;
+          /* v0.38.1 · "Ricetta ›": apre subito la ricetta (quella normale), anche per gli avanzi */
+          const ricBtn = (x.tipo === "ric" || x.tipo === "avanzo") && ricette.some(y => y.id === x.ricId) ? `<button type="button" class="btn piccolo" data-pric="${x.ricId}">Ricetta ›</button>` : "";
+          return `<div class="riga"><div class="info"><button class="apri" data-pi="${i}"><div class="nome" style="white-space:normal">${ic} ${esc(nomePiatto(x))}</div><div class="sotto">${sotto}</div></button></div><div class="riga-btn">${ricBtn}${btn}</div></div>`;
         }).join("")}</div>` : `<p class="muted small" style="margin:0 2px 4px">Ancora niente in questo pasto.</p>`;
         const mgp = macroGiorno(iso), obp = obiettivi();
         const rig = ["G", "F"].map(chi => { const b = budgetPasti(mgp[chi], obp[chi])[pasto], ha = !mgp[chi].mancano.includes(pasto); return `${chi === "G" ? "Giada" : "Francesco"} ≈ ${nInt(b.kcal)} kcal${ha ? ` (segnati ${nInt(mgp[chi].parti[pasto].kcal)})` : ""}`; });
@@ -496,6 +498,7 @@
         const pp = $("#pPizza", s); if (pp) pp.onclick = () => { const p = S.pizza; salva([{ tipo: "stima", stima: "pizza", nome: p.nome, G: Object.assign({}, p.G), F: Object.assign({}, p.F) }]); };
         $("#rDest", s).hidden = !piatti.some(extraDi);
         $("#rGiorno", s).hidden = destDi(iso, pasto).dest !== "giorno";
+        s.querySelectorAll("[data-pric]").forEach(b => b.onclick = () => { const r = ricette.find(y => y.id === b.dataset.pric); if (r) vediRicetta(r); });
         s.querySelectorAll("[data-pi]").forEach(b => b.onclick = () => {
           const i = Number(b.dataset.pi), x = piatti[i];
           if (x.tipo === "avanzo") { if (x.freezer) return; const [dIso, dPasto] = String(x.da || "").split("|"); if (dIso) { chiudi(); riapriPasto(dIso, dPasto); } return; }

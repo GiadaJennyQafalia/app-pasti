@@ -614,3 +614,6 @@ details.sezione > .lista, details.sezione > p + .lista { margin-top: 6px; }
 .qta-modo .scelta.mini button { flex: 1; }
 .qta-porz { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; font-size: .85rem; }
 .qta-porz > div { display: flex; flex-direction: column; align-items: center; gap: 4px; background: #F6F1E8; border-radius: 14px; padding: 6px 4px; }
+
+/* v0.38.1 · tasti accanto ai piatti del pasto */
+.riga-btn { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
